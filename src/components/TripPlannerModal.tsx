@@ -153,17 +153,17 @@ export function TripPlannerModal({
 
   const quickStops = (() => {
     const seen = new Set<string>();
-    const result: Array<{ line: TransitLine; stop: { id: string; name: string; lat: number; lng: number } }> = [];
+    const list: Array<{ line: TransitLine; stop: TransitLine['directions'][0]['stops'][0] }> = [];
     for (const l of lines) {
       for (const s of l.directions[0].stops.slice(0, 2)) {
         const key = s.name.trim().toLowerCase();
         if (seen.has(key)) continue;
         seen.add(key);
-        result.push({ line: l, stop: s });
-        if (result.length >= 5) return result;
+        list.push({ line: l, stop: s });
+        if (list.length >= 5) return list;
       }
     }
-    return result;
+    return list;
   })();
 
   // Split-screen results sheet (top 38% shows live map with drawn route!)
@@ -282,18 +282,24 @@ export function TripPlannerModal({
 
               {itineraries.map((trip) => {
                 const isSelected = trip.id === selectedTripId;
+                const legsSumMin = trip.legs.reduce((sum, l) => sum + l.durationMin, 0);
+                const waitMin = Math.max(0, trip.totalDurationMin - legsSumMin);
                 return (
-                  <button
-                    type="button"
+                  <article
                     key={trip.id}
                     className={`itinerary-card ${isSelected ? 'is-selected' : ''}`}
-                    style={{ textAlign: 'left', width: '100%', color: 'inherit' }}
-                    onClick={() => {
-                      triggerHaptic('selection', settings.hapticFeedback);
-                      setSelectedTripId(trip.id);
-                      onPreviewTrip(trip);
-                    }}
                   >
+                    <button
+                      type="button"
+                      className="itinerary-card-overlay-btn"
+                      aria-label={`Sélectionner l'itinéraire ${trip.badgeLabel ?? ''} de ${trip.totalDurationMin} minutes`}
+                      aria-pressed={isSelected}
+                      onClick={() => {
+                        triggerHaptic('selection', settings.hapticFeedback);
+                        setSelectedTripId(trip.id);
+                        onPreviewTrip(trip);
+                      }}
+                    />
                     <div
                       style={{
                         display: 'flex',
@@ -403,14 +409,18 @@ export function TripPlannerModal({
                                 </span>
                               ) : (
                                 <>
-                                  <strong
+                                  <span
+                                    className="transit-badge"
                                     style={{
-                                      color: leg.line?.color,
-                                      fontWeight: 900
+                                      backgroundColor: leg.line?.color || 'var(--accent)',
+                                      color: getContrastTextColor(leg.line?.color || '#44B65B'),
+                                      padding: '1px 6px',
+                                      fontSize: 11,
+                                      marginRight: 5
                                     }}
                                   >
                                     {leg.line?.shortName}
-                                  </strong>{' '}
+                                  </span>
                                   de <strong>{leg.fromName}</strong> à{' '}
                                   <strong>{leg.toName}</strong>
                                   <div
@@ -432,6 +442,18 @@ export function TripPlannerModal({
                             </span>
                           </div>
                         ))}
+
+                        {waitMin >= 2 && (
+                          <div
+                            style={{
+                              fontSize: 11.5,
+                              color: 'var(--text-secondary)',
+                              fontWeight: 600
+                            }}
+                          >
+                            ⏱ Inclut ~{waitMin} min d’attente / correspondance
+                          </div>
+                        )}
 
                         <div
                           style={{
@@ -455,31 +477,21 @@ export function TripPlannerModal({
                             {trip.co2SavedGrams} g CO₂ économisés
                           </span>
 
-                          <span
-                            role="button"
-                            tabIndex={0}
+                          <button
+                            type="button"
                             className="go-pill-btn"
-                            onClick={(e) => {
-                              e.stopPropagation();
+                            onClick={() => {
                               triggerHaptic('success', settings.hapticFeedback);
                               onStartGo(trip);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                triggerHaptic('success', settings.hapticFeedback);
-                                onStartGo(trip);
-                              }
                             }}
                           >
                             <Navigation size={15} fill="currentColor" />
                             GO
-                          </span>
+                          </button>
                         </div>
                       </div>
                     )}
-                  </button>
+                  </article>
                 );
               })}
             </>

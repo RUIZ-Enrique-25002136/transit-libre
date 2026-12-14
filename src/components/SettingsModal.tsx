@@ -251,19 +251,23 @@ export function SettingsModal({
           <div className="settings-row" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
             <span style={{ fontSize: 14, fontWeight: 700 }}>Villes prêtes hors-ligne</span>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {PRESET_CITIES.map((city) => (
-                <button
-                  key={city.id}
-                  type="button"
-                  className="filter-pill"
-                  onClick={() => {
-                    onSelectPresetCity(city.id);
-                    onClose();
-                  }}
-                >
-                  {city.name}
-                </button>
-              ))}
+              {PRESET_CITIES.map((city) => {
+                const isActiveCity = city.name === activeCityName;
+                return (
+                  <button
+                    key={city.id}
+                    type="button"
+                    aria-pressed={isActiveCity}
+                    className={`filter-pill ${isActiveCity ? 'is-active' : ''}`}
+                    onClick={() => {
+                      onSelectPresetCity(city.id);
+                      onClose();
+                    }}
+                  >
+                    {city.name}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

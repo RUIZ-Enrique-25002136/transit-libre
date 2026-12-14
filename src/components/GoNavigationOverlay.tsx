@@ -22,20 +22,28 @@ export function GoNavigationOverlay({ trip, hapticEnabled, onStopGo }: GoNavigat
   const targetPoint = currentLeg?.polyline[currentLeg.polyline.length - 1] ?? null;
 
   const triggerDescentAlert = useCallback(
-    (stopName: string) => {
+    (stopName: string, legType: 'walk' | 'transit' | 'bike') => {
+      const isTransit = legType === 'transit';
+      const title = isTransit
+        ? 'Transit — Préparez-vous à descendre !'
+        : 'Transit — Vous arrivez bientôt !';
+      const banner = isTransit
+        ? `Approche de ${stopName} : préparez-vous à descendre !`
+        : `Vous approchez de ${stopName} !`;
+
       if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
         navigator.vibrate([250, 120, 250, 120, 400]);
       }
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
         try {
-          new Notification('Transit — Préparez-vous à descendre !', {
+          new Notification(title, {
             body: `Vous approchez de ${stopName}`
           });
         } catch {
           // Ignore Notification constructor errors in restricted webviews
         }
       }
-      setAlertBannerText(`Approche de ${stopName} : préparez-vous à descendre !`);
+      setAlertBannerText(banner);
     },
     []
   );
@@ -57,7 +65,7 @@ export function GoNavigationOverlay({ trip, hapticEnabled, onStopGo }: GoNavigat
         setGpsDistanceMeters(dist);
         if (dist <= 250 && !alertedLegsRef.current.has(safeIndex) && currentLeg) {
           alertedLegsRef.current.add(safeIndex);
-          triggerDescentAlert(currentLeg.toName);
+          triggerDescentAlert(currentLeg.toName, currentLeg.type);
         }
       },
       () => {
@@ -197,7 +205,7 @@ export function GoNavigationOverlay({ trip, hapticEnabled, onStopGo }: GoNavigat
               className="filter-pill"
               onClick={() => {
                 triggerHaptic('tick', hapticEnabled);
-                triggerDescentAlert(currentLeg.toName);
+                triggerDescentAlert(currentLeg.toName, currentLeg.type);
               }}
             >
               Tester l’alerte

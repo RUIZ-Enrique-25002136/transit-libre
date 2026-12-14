@@ -134,11 +134,7 @@ export function formatClockTime(date: Date): string {
 }
 
 export function computePolylineDistanceMeters(polyline: LatLng[]): number {
-  let total = 0;
-  for (let i = 0; i < polyline.length - 1; i++) {
-    total += haversineDistance(polyline[i], polyline[i + 1]);
-  }
-  return total;
+  return getPolylineMetrics(polyline).totalLength;
 }
 
 export function findNearestStop(
