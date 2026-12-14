@@ -7,7 +7,7 @@ import { triggerHaptic } from '../utils/haptics';
 interface GoNavigationOverlayProps {
   trip: TripItinerary;
   hapticEnabled: boolean;
-  onStopGo: () => void;
+  onStopGo: (completed: boolean) => void;
 }
 
 export function GoNavigationOverlay({ trip, hapticEnabled, onStopGo }: GoNavigationOverlayProps) {
@@ -219,7 +219,7 @@ export function GoNavigationOverlay({ trip, hapticEnabled, onStopGo }: GoNavigat
               triggerHaptic('tick', hapticEnabled);
               setAlertBannerText(null);
               if (!isLastLeg) setLegIndex((i) => i + 1);
-              else onStopGo();
+              else onStopGo(true);
             }}
           >
             {isLastLeg ? (
@@ -255,7 +255,7 @@ export function GoNavigationOverlay({ trip, hapticEnabled, onStopGo }: GoNavigat
 
           <button
             type="button"
-            onClick={onStopGo}
+            onClick={() => onStopGo(false)}
             style={{
               border: 'none',
               background: '#ef4444',

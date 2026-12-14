@@ -417,6 +417,28 @@ export function SettingsModal({
               <span className="native-switch-thumb" />
             </button>
           </div>
+
+          <div className="settings-row">
+            <div>
+              <div style={{ fontSize: 14, fontWeight: 700 }}>Détection automatique des trajets</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                Reconnaît votre bus par GPS sans le sélectionner et prévoit vos trajets habituels (100 % local)
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.autoDetectTrips}
+              aria-label="Détection automatique des trajets"
+              className={`native-switch ${settings.autoDetectTrips ? 'is-on' : ''}`}
+              onClick={() => {
+                triggerHaptic('tick', settings.hapticFeedback);
+                onUpdateSettings({ autoDetectTrips: !settings.autoDetectTrips });
+              }}
+            >
+              <span className="native-switch-thumb" />
+            </button>
+          </div>
         </div>
 
         <div className="settings-group-title">Lieux enregistrés</div>

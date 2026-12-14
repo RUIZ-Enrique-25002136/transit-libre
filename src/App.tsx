@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Crosshair, Maximize2, Minimize2, Settings } from 'lucide-react';
+import { Crosshair, History, Maximize2, Minimize2, Settings, X } from 'lucide-react';
 import { BottomSheet, LineFilter, SheetSnap } from './components/BottomSheet';
+import { DetectedTripBanner } from './components/DetectedTripBanner';
 import { GoNavigationOverlay } from './components/GoNavigationOverlay';
 import { LineDetailSheet } from './components/LineDetailSheet';
 import { SettingsModal } from './components/SettingsModal';
 import { TransitMap } from './components/TransitMap';
+import { TripHistoryModal } from './components/TripHistoryModal';
 import { TripPlannerModal } from './components/TripPlannerModal';
 import { PRESET_CITIES } from './data/presets';
 import {
@@ -14,12 +16,28 @@ import {
 } from './services/osmService';
 import { getLiveVehicles } from './services/scheduleEngine';
 import { getScheduleProvider } from './services/scheduleProvider';
+import {
+  appendTripHistory,
+  clearTripHistory,
+  createHistoryEntryFromGoTrip,
+  deleteTripHistoryEntry,
+  loadTripHistory,
+  tripHistoryEntryToPreviewItinerary
+} from './services/tripHistoryStorage';
+import {
+  generateSimulatedGpsRide,
+  predictTripsFromLocation,
+  TripRecognitionTracker
+} from './services/tripRecognition';
 import { applyAppIconToDocument } from './utils/appIcon';
 import {
+  DetectedActiveTrip,
   LatLng,
   MapBounds,
+  PredictedHabitTrip,
   Stop,
   TransitLine,
+  TripHistoryEntry,
   TripItinerary,
   UserSettings
 } from './types/transit';
@@ -38,7 +56,8 @@ const DEFAULT_SETTINGS: UserSettings = {
   hapticFeedback: true,
   home: null,
   work: null,
-  favoriteLineIds: []
+  favoriteLineIds: [],
+  autoDetectTrips: true
 };
 
 function loadSettings(): UserSettings {
@@ -86,6 +105,12 @@ export function App() {
   const [activeGoTrip, setActiveGoTrip] = useState<TripItinerary | null>(null);
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+
+  const [tripHistory, setTripHistory] = useState<TripHistoryEntry[]>(loadTripHistory);
+  const [detectedTrip, setDetectedTrip] = useState<DetectedActiveTrip | null>(null);
+  const [isSimulatingGps, setIsSimulatingGps] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const [now, setNow] = useState<Date>(() => new Date());
   const [vehicleTick, setVehicleTick] = useState<Date>(() => new Date());
@@ -93,11 +118,39 @@ export function App() {
   const viewportDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewportAbortRef = useRef<AbortController | null>(null);
   const hybridAbortRef = useRef<AbortController | null>(null);
+  const tripRecognizerRef = useRef<TripRecognitionTracker | null>(null);
+  const linesRef = useRef<TransitLine[]>(lines);
+  const tripHistoryRef = useRef<TripHistoryEntry[]>(tripHistory);
+  const goStartedAtRef = useRef<Date | null>(null);
+  const simIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    linesRef.current = lines;
+  }, [lines]);
+
+  useEffect(() => {
+    tripHistoryRef.current = tripHistory;
+  }, [tripHistory]);
+
+  const showToast = useCallback((message: string) => {
+    setToastMessage(message);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+    }, 3600);
+  }, []);
 
   useEffect(() => {
     return () => {
       if (viewportDebounceRef.current) {
         clearTimeout(viewportDebounceRef.current);
+      }
+      if (simIntervalRef.current) {
+        clearInterval(simIntervalRef.current);
+      }
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
       }
       viewportAbortRef.current?.abort();
       hybridAbortRef.current?.abort();
@@ -488,6 +541,7 @@ export function App() {
     };
 
     setSelectedLineId(null);
+    goStartedAtRef.current = new Date();
     setActiveGoTrip(trip);
   };
 
@@ -512,6 +566,206 @@ export function App() {
   const handleRefreshOsm = useCallback(() => {
     loadHybridLines(mapCenter, activeCityId);
   }, [loadHybridLines, mapCenter, activeCityId]);
+
+  const recordCompletedTrip = useCallback(
+    (entry: TripHistoryEntry) => {
+      setTripHistory((prev) => appendTripHistory(entry, prev));
+      triggerHaptic('success', settings.hapticFeedback);
+      showToast(
+        `Trajet ${entry.lineShortName} enregistré (${entry.fromStopName} → ${entry.toStopName})`
+      );
+    },
+    [settings.hapticFeedback, showToast]
+  );
+
+  // Passive GPS trip recognition watcher
+  useEffect(() => {
+    if (!tripRecognizerRef.current) {
+      tripRecognizerRef.current = new TripRecognitionTracker();
+    }
+
+    if (!settings.autoDetectTrips || activeGoTrip || isSimulatingGps) {
+      return;
+    }
+
+    if (!('geolocation' in navigator)) return;
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setUserGps(coords);
+
+        const tracker = tripRecognizerRef.current;
+        if (!tracker) return;
+
+        const { activeTrip, completedTrip } = tracker.pushSample(
+          {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            timestamp: pos.timestamp || Date.now(),
+            accuracy: pos.coords.accuracy,
+            speedMps: pos.coords.speed,
+            heading: pos.coords.heading
+          },
+          linesRef.current,
+          tripHistoryRef.current
+        );
+
+        setDetectedTrip(activeTrip);
+        if (completedTrip) {
+          recordCompletedTrip(completedTrip);
+        }
+      },
+      () => {
+        // Ignore transient GPS watch errors
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [settings.autoDetectTrips, activeGoTrip, isSimulatingGps, recordCompletedTrip]);
+
+  const handleStopSimulatedRide = useCallback(() => {
+    if (simIntervalRef.current) {
+      clearInterval(simIntervalRef.current);
+      simIntervalRef.current = null;
+    }
+    setIsSimulatingGps(false);
+  }, []);
+
+  const handleStartSimulatedRide = useCallback(() => {
+    const candidateLine = linesRef.current.find(
+      (l) => l.directions[0].polyline.length >= 2 || l.directions[0].stops.length >= 2
+    );
+    if (!candidateLine) return;
+
+    handleStopSimulatedRide();
+    if (!tripRecognizerRef.current) {
+      tripRecognizerRef.current = new TripRecognitionTracker();
+    }
+    tripRecognizerRef.current.reset();
+    setDetectedTrip(null);
+    setIsHistoryOpen(false);
+    setSelectedLineId(null);
+    setPreviewTrip(null);
+
+    const samples = generateSimulatedGpsRide(candidateLine, 0, Date.now());
+    if (samples.length === 0) return;
+
+    setIsSimulatingGps(true);
+    let idx = 0;
+
+    const stepSample = () => {
+      const s = samples[idx];
+      idx += 1;
+      if (!s) {
+        handleStopSimulatedRide();
+        return;
+      }
+
+      const coords = { lat: s.lat, lng: s.lng };
+      setUserGps(coords);
+      setMapCenter(coords);
+
+      const tracker = tripRecognizerRef.current;
+      if (tracker) {
+        const { activeTrip, completedTrip } = tracker.pushSample(
+          s,
+          linesRef.current,
+          tripHistoryRef.current
+        );
+        setDetectedTrip(activeTrip);
+        if (completedTrip) {
+          recordCompletedTrip(completedTrip);
+        }
+      }
+
+      if (idx >= samples.length) {
+        handleStopSimulatedRide();
+      }
+    };
+
+    stepSample();
+    simIntervalRef.current = setInterval(stepSample, 700);
+  }, [handleStopSimulatedRide, recordCompletedTrip]);
+
+  const handleStartGoFromDetected = useCallback(() => {
+    if (!detectedTrip) return;
+    const line = detectedTrip.line;
+    const dirIdx = detectedTrip.directionIndex;
+    const dir = line.directions[dirIdx];
+    const startIdx = Math.max(
+      0,
+      dir.stops.findIndex((s) => s.id === detectedTrip.currentStop.id)
+    );
+    const destStop =
+      detectedTrip.predictedAlightingStop ??
+      dir.stops[dir.stops.length - 1] ??
+      detectedTrip.currentStop;
+    const endIdxRaw = dir.stops.findIndex((s) => s.id === destStop.id);
+    const endIdx = endIdxRaw > startIdx ? endIdxRaw : Math.max(startIdx, dir.stops.length - 1);
+    const stopsCount = Math.max(1, endIdx - startIdx);
+    const rideMin = Math.max(3, Math.round(stopsCount * 1.8));
+    const depTime = new Date();
+    const arrTime = new Date(depTime.getTime() + rideMin * 60000);
+    const sliceStops = dir.stops.slice(startIdx, endIdx + 1);
+    const legPoly =
+      sliceStops.length >= 2
+        ? sliceStops.map((s) => ({ lat: s.lat, lng: s.lng }))
+        : [
+            { lat: detectedTrip.currentStop.lat, lng: detectedTrip.currentStop.lng },
+            { lat: destStop.lat, lng: destStop.lng }
+          ];
+
+    const goTrip: TripItinerary = {
+      id: `go-detected-${line.id}-${Date.now()}`,
+      totalDurationMin: rideMin,
+      walkDistanceMeters: 0,
+      departureTime: depTime,
+      arrivalTime: arrTime,
+      co2SavedGrams: Math.round(stopsCount * 95),
+      legs: [
+        {
+          type: 'transit',
+          durationMin: rideMin,
+          distanceMeters: Math.round(haversineDistance(detectedTrip.currentStop, destStop)),
+          fromName: detectedTrip.boardingStop.name,
+          toName: destStop.name,
+          polyline: legPoly,
+          line,
+          directionIndex: dirIdx,
+          stopsCount,
+          departureTime: depTime,
+          arrivalTime: arrTime
+        }
+      ]
+    };
+
+    handleStopSimulatedRide();
+    tripRecognizerRef.current?.reset();
+    setDetectedTrip(null);
+    goStartedAtRef.current = new Date(detectedTrip.startedAt);
+    setActiveGoTrip(goTrip);
+  }, [detectedTrip, handleStopSimulatedRide]);
+
+  const predictedTrips = useMemo(
+    () => predictTripsFromLocation(userGps ?? mapCenter, tripHistory, lines, now, 2),
+    [userGps, mapCenter, tripHistory, lines, now]
+  );
+
+  const handleSelectPredictedTrip = useCallback((trip: PredictedHabitTrip) => {
+    setIsHistoryOpen(false);
+    setPlannerInitialDest({ name: trip.toStopName, coords: trip.toCoords });
+    setIsPlannerOpen(true);
+  }, []);
+
+  const handleRepeatHistoryTrip = useCallback((entry: TripHistoryEntry) => {
+    setIsHistoryOpen(false);
+    setPlannerInitialDest({ name: entry.toStopName, coords: entry.toCoords });
+    setIsPlannerOpen(true);
+  }, []);
 
   const activePreset = PRESET_CITIES.find((c) => c.id === activeCityId);
 
@@ -563,17 +817,37 @@ export function App() {
               </span>
             </button>
 
-            <button
-              type="button"
-              className="map-circle-btn"
-              onClick={() => {
-                triggerHaptic('tick', settings.hapticFeedback);
-                setIsSettingsOpen(true);
-              }}
-              aria-label="Paramètres"
-            >
-              <Settings size={20} />
-            </button>
+            <div className="map-top-actions">
+              <button
+                type="button"
+                className="map-circle-btn"
+                onClick={() => {
+                  triggerHaptic('tick', settings.hapticFeedback);
+                  setIsHistoryOpen(true);
+                }}
+                aria-label="Historique des trajets"
+                style={{ position: 'relative' }}
+              >
+                <History size={19} />
+                {tripHistory.length > 0 && (
+                  <span className="map-circle-badge">
+                    {tripHistory.length > 99 ? '99+' : tripHistory.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                className="map-circle-btn"
+                onClick={() => {
+                  triggerHaptic('tick', settings.hapticFeedback);
+                  setIsSettingsOpen(true);
+                }}
+                aria-label="Paramètres"
+              >
+                <Settings size={20} />
+              </button>
+            </div>
           </div>
         )}
 
@@ -613,6 +887,54 @@ export function App() {
           </button>
         )}
 
+        {detectedTrip &&
+          !activeGoTrip &&
+          !isPlannerOpen &&
+          !isSettingsOpen &&
+          !isHistoryOpen && (
+            <DetectedTripBanner
+              trip={detectedTrip}
+              hapticEnabled={settings.hapticFeedback}
+              onStartGoFromDetected={handleStartGoFromDetected}
+              onSwitchLine={(line, dirIdx) => {
+                const updated = tripRecognizerRef.current?.switchActiveLine(
+                  line,
+                  dirIdx,
+                  tripHistory,
+                  new Date()
+                );
+                if (updated) setDetectedTrip(updated);
+              }}
+              onFinishAndSave={() => {
+                handleStopSimulatedRide();
+                const completed = tripRecognizerRef.current?.finalizeCurrentTrip(Date.now());
+                setDetectedTrip(null);
+                if (completed) {
+                  recordCompletedTrip(completed);
+                }
+              }}
+              onDismiss={() => {
+                handleStopSimulatedRide();
+                tripRecognizerRef.current?.dismissCurrentDetection();
+                setDetectedTrip(null);
+              }}
+            />
+          )}
+
+        {previewTrip && !isPlannerOpen && !activeGoTrip && (
+          <button
+            type="button"
+            className="preview-close-pill"
+            onClick={() => {
+              triggerHaptic('tick', settings.hapticFeedback);
+              setPreviewTrip(null);
+            }}
+          >
+            <X size={14} />
+            Fermer l’aperçu du trajet
+          </button>
+        )}
+
         {!selectedLine && !activeGoTrip && (
           <BottomSheet
             snap={sheetSnap}
@@ -629,6 +951,8 @@ export function App() {
             hapticEnabled={settings.hapticFeedback}
             home={settings.home}
             work={settings.work}
+            predictedTrips={predictedTrips}
+            onSelectPredictedTrip={handleSelectPredictedTrip}
             onOpenPlanner={handleOpenPlanner}
             onQuickPlace={handleQuickPlace}
             onSelectLine={handleOpenLineDetail}
@@ -659,7 +983,17 @@ export function App() {
             key={activeGoTrip.id}
             trip={activeGoTrip}
             hapticEnabled={settings.hapticFeedback}
-            onStopGo={() => {
+            onStopGo={(completed) => {
+              const endedAt = new Date();
+              const startedAt = goStartedAtRef.current ?? endedAt;
+              const elapsedMs = endedAt.getTime() - startedAt.getTime();
+              if (completed || elapsedMs >= 60000) {
+                const entry = createHistoryEntryFromGoTrip(activeGoTrip, startedAt, endedAt);
+                if (entry) {
+                  recordCompletedTrip(entry);
+                }
+              }
+              goStartedAtRef.current = null;
               setActiveGoTrip(null);
               setPreviewTrip(null);
             }}
@@ -680,9 +1014,53 @@ export function App() {
             onStartGo={(trip) => {
               setIsPlannerOpen(false);
               setPreviewTrip(null);
+              goStartedAtRef.current = new Date();
               setActiveGoTrip(trip);
             }}
           />
+        )}
+
+        {isHistoryOpen && (
+          <TripHistoryModal
+            entries={tripHistory}
+            predictedTrips={predictedTrips}
+            detectedTrip={detectedTrip}
+            autoDetectEnabled={settings.autoDetectTrips}
+            isSimulatingGps={isSimulatingGps}
+            canSimulate={lines.length > 0}
+            hapticEnabled={settings.hapticFeedback}
+            lines={lines}
+            onToggleAutoDetect={(enabled) => {
+              setSettings((prev) => ({ ...prev, autoDetectTrips: enabled }));
+              if (!enabled) {
+                handleStopSimulatedRide();
+                tripRecognizerRef.current?.reset();
+                setDetectedTrip(null);
+              }
+            }}
+            onStartSimulation={handleStartSimulatedRide}
+            onStopSimulation={handleStopSimulatedRide}
+            onRepeatTrip={handleRepeatHistoryTrip}
+            onPreviewTripOnMap={(entry) => {
+              setIsHistoryOpen(false);
+              setSelectedLineId(null);
+              setPreviewTrip(tripHistoryEntryToPreviewItinerary(entry));
+            }}
+            onSelectPredictedTrip={handleSelectPredictedTrip}
+            onDeleteEntry={(id) => {
+              setTripHistory((prev) => deleteTripHistoryEntry(id, prev));
+            }}
+            onClearHistory={() => {
+              setTripHistory(clearTripHistory());
+            }}
+            onClose={() => setIsHistoryOpen(false)}
+          />
+        )}
+
+        {toastMessage && (
+          <div className="trip-toast" role="status" aria-live="polite">
+            {toastMessage}
+          </div>
         )}
 
         {isSettingsOpen && (
