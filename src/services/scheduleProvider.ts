@@ -80,9 +80,7 @@ export function filterFrenchOpenDataDatasets(
     );
     if (!hasTransitFormat) return false;
 
-    const areaText = (d.covered_area ?? [])
-      .map((a) => a.nom || a.name || '')
-      .join(' ');
+    const areaText = (d.covered_area ?? []).map((a) => a.nom || a.name || '').join(' ');
     const haystack = normalizeText(`${d.title ?? ''} ${d.publisher?.name ?? ''} ${areaText}`);
     return needles.some((needle) => haystack.includes(needle));
   });
@@ -135,9 +133,7 @@ async function fetchAllFrenchDatasets(): Promise<RawTransportDataset[]> {
   return inflightDatasetsPromise;
 }
 
-export async function discoverFrenchOpenDataFeeds(
-  cityQuery: string
-): Promise<OpenDataFeedInfo[]> {
+export async function discoverFrenchOpenDataFeeds(cityQuery: string): Promise<OpenDataFeedInfo[]> {
   const key = normalizeText(cityQuery.trim());
   if (!key) return [];
   const cached = feedCache.get(key);

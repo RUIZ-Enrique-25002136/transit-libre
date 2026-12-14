@@ -1,17 +1,28 @@
-import { useMemo, useState } from 'react';
+import { ChangeEvent, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   Compass,
+  Download,
+  EyeOff,
   History,
   Leaf,
   Map as MapIcon,
+  Pencil,
   Play,
   Radio,
   RotateCcw,
+  Search,
   Square,
   Trash2,
+  Upload,
   X
 } from 'lucide-react';
-import { computeTripHistoryStats } from '../services/tripHistoryStorage';
+import { useModalDialog } from '../hooks/useModalNavigation';
+import {
+  computeTripHistoryStats,
+  exportTripHistoryCsv,
+  exportTripHistoryJson
+} from '../services/tripHistoryStorage';
 import {
   DetectedActiveTrip,
   PredictedHabitTrip,
@@ -37,10 +48,22 @@ interface TripHistoryModalProps {
   onRepeatTrip: (entry: TripHistoryEntry) => void;
   onPreviewTripOnMap: (entry: TripHistoryEntry) => void;
   onSelectPredictedTrip: (trip: PredictedHabitTrip) => void;
+  onUpdateEntry: (
+    id: string,
+    patch: Partial<
+      Pick<
+        TripHistoryEntry,
+        'lineShortName' | 'fromStopName' | 'toStopName' | 'excludeFromPredictions'
+      >
+    >
+  ) => void;
+  onImportHistory: (rawJson: string) => { importedCount: number; error?: string };
   onDeleteEntry: (id: string) => void;
   onClearHistory: () => void;
   onClose: () => void;
 }
+
+type HistorySourceFilter = 'all' | 'auto-gps' | 'go';
 
 function getDayGroupLabel(isoDate: string): string {
   const date = new Date(isoDate);
@@ -61,6 +84,16 @@ function getDayGroupLabel(isoDate: string): string {
   });
 }
 
+function downloadTextFile(filename: string, content: string, mimeType: string) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function TripHistoryModal({
   entries,
   predictedTrips,
@@ -76,17 +109,51 @@ export function TripHistoryModal({
   onRepeatTrip,
   onPreviewTripOnMap,
   onSelectPredictedTrip,
+  onUpdateEntry,
+  onImportHistory,
   onDeleteEntry,
   onClearHistory,
   onClose
 }: TripHistoryModalProps) {
+  const dialogRef = useModalDialog(onClose);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [confirmClear, setConfirmClear] = useState(false);
+  const [sourceFilter, setSourceFilter] = useState<HistorySourceFilter>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [transferStatus, setTransferStatus] = useState<string | null>(null);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editLine, setEditLine] = useState('');
+  const [editFrom, setEditFrom] = useState('');
+  const [editTo, setEditTo] = useState('');
+  const [editExclude, setEditExclude] = useState(false);
 
   const stats = useMemo(() => computeTripHistoryStats(entries), [entries]);
 
+  const filteredEntries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return entries.filter((entry) => {
+      if (sourceFilter !== 'all' && entry.source !== sourceFilter) return false;
+      if (!q) return true;
+      const legMatch = entry.legs?.some(
+        (l) =>
+          l.lineShortName.toLowerCase().includes(q) ||
+          l.fromStopName.toLowerCase().includes(q) ||
+          l.toStopName.toLowerCase().includes(q)
+      );
+      return (
+        entry.lineShortName.toLowerCase().includes(q) ||
+        entry.fromStopName.toLowerCase().includes(q) ||
+        entry.toStopName.toLowerCase().includes(q) ||
+        Boolean(legMatch)
+      );
+    });
+  }, [entries, sourceFilter, searchQuery]);
+
   const groupedEntries = useMemo(() => {
     const groups: Array<{ label: string; items: TripHistoryEntry[] }> = [];
-    for (const entry of entries) {
+    for (const entry of filteredEntries) {
       const label = getDayGroupLabel(entry.startedAt);
       const lastGroup = groups[groups.length - 1];
       if (lastGroup && lastGroup.label === label) {
@@ -96,14 +163,59 @@ export function TripHistoryModal({
       }
     }
     return groups;
-  }, [entries]);
+  }, [filteredEntries]);
 
   const simulatableLine = lines.find(
     (l) => l.directions[0].polyline.length >= 2 || l.directions[0].stops.length >= 2
   );
 
+  const startEditing = (entry: TripHistoryEntry) => {
+    setEditingId(entry.id);
+    setEditLine(entry.lineShortName);
+    setEditFrom(entry.fromStopName);
+    setEditTo(entry.toStopName);
+    setEditExclude(Boolean(entry.excludeFromPredictions));
+  };
+
+  const saveEdit = (entryId: string) => {
+    onUpdateEntry(entryId, {
+      lineShortName: editLine.trim() || undefined,
+      fromStopName: editFrom.trim() || undefined,
+      toStopName: editTo.trim() || undefined,
+      excludeFromPredictions: editExclude
+    });
+    setEditingId(null);
+  };
+
+  const handleImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const res = onImportHistory(text);
+      if (res.error) {
+        setTransferStatus(res.error);
+      } else {
+        setTransferStatus(
+          `${res.importedCount} trajet${res.importedCount > 1 ? 's' : ''} importé${
+            res.importedCount > 1 ? 's' : ''
+          }`
+        );
+      }
+    } catch {
+      setTransferStatus('Erreur lors de la lecture du fichier.');
+    }
+  };
+
   return (
-    <div className="modal-sheet" role="dialog" aria-label="Historique des trajets">
+    <div
+      ref={dialogRef}
+      className="modal-sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Historique des trajets"
+    >
       <header className="modal-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <History size={19} style={{ color: 'var(--accent)' }} />
@@ -144,7 +256,9 @@ export function TripHistoryModal({
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
                 {detectedTrip
-                  ? `En cours : ligne ${detectedTrip.line.shortName} (${Math.round(detectedTrip.confidence * 100)}%)`
+                  ? `En cours : ligne ${detectedTrip.line.shortName} (${Math.round(
+                      detectedTrip.confidence * 100
+                    )}%)`
                   : isSimulatingGps
                     ? 'Simulation GPS en cours le long du tracé...'
                     : autoDetectEnabled
@@ -282,6 +396,98 @@ export function TripHistoryModal({
           </>
         )}
 
+        <div className="history-toolbar">
+          <div className="history-filter-pills">
+            {(
+              [
+                ['all', 'Tous'],
+                ['auto-gps', 'Auto GPS'],
+                ['go', 'Mode GO']
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`filter-pill ${sourceFilter === key ? 'is-active' : ''}`}
+                onClick={() => {
+                  triggerHaptic('selection', hapticEnabled);
+                  setSourceFilter(key);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="history-search-box">
+            <Search size={14} style={{ color: 'var(--text-secondary)', flexShrink: 0 }} />
+            <input
+              type="text"
+              className="history-search-input"
+              placeholder="Filtrer par ligne ou arrêt..."
+              aria-label="Filtrer les trajets"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="history-transfer-bar">
+          <button
+            type="button"
+            className="filter-pill"
+            disabled={entries.length === 0}
+            onClick={() => {
+              downloadTextFile(
+                `transit-libre-historique.json`,
+                exportTripHistoryJson(entries),
+                'application/json'
+              );
+              setTransferStatus('Historique exporté en JSON.');
+            }}
+          >
+            <Download size={12} />
+            Exporter JSON
+          </button>
+          <button
+            type="button"
+            className="filter-pill"
+            disabled={entries.length === 0}
+            onClick={() => {
+              downloadTextFile(
+                `transit-libre-historique.csv`,
+                exportTripHistoryCsv(entries),
+                'text/csv;charset=utf-8'
+              );
+              setTransferStatus('Historique exporté en CSV.');
+            }}
+          >
+            <Download size={12} />
+            CSV
+          </button>
+          <button
+            type="button"
+            className="filter-pill"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Upload size={12} />
+            Importer JSON
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            style={{ display: 'none' }}
+            onChange={handleImportFile}
+          />
+        </div>
+
+        {transferStatus && (
+          <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent-dark)' }}>
+            {transferStatus}
+          </div>
+        )}
+
         <div
           style={{
             display: 'flex',
@@ -290,7 +496,7 @@ export function TripHistoryModal({
             gap: 8
           }}
         >
-          <div className="settings-group-title">Trajets effectués</div>
+          <div className="settings-group-title">Trajets effectués ({filteredEntries.length})</div>
           {entries.length > 0 && !confirmClear && (
             <button type="button" className="filter-pill" onClick={() => setConfirmClear(true)}>
               <Trash2 size={12} />
@@ -318,14 +524,17 @@ export function TripHistoryModal({
           )}
         </div>
 
-        {entries.length === 0 ? (
+        {filteredEntries.length === 0 ? (
           <div className="settings-group" style={{ padding: '24px 18px', textAlign: 'center' }}>
             <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 6 }}>
-              Aucun trajet enregistré pour le moment
+              {entries.length === 0
+                ? 'Aucun trajet enregistré pour le moment'
+                : 'Aucun trajet ne correspond à ce filtre'}
             </div>
             <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-              Vos trajets détectés automatiquement par GPS et ceux terminés en Mode GO apparaîtront
-              ici pour anticiper vos prochains déplacements.
+              {entries.length === 0
+                ? 'Vos trajets détectés automatiquement par GPS et ceux terminés en Mode GO apparaîtront ici pour anticiper vos prochains déplacements.'
+                : 'Modifiez votre recherche ou le filtre de source pour revoir vos trajets.'}
             </div>
           </div>
         ) : (
@@ -350,21 +559,54 @@ export function TripHistoryModal({
                   !Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime())
                     ? `${formatClockTime(start)} → ${formatClockTime(end)}`
                     : `${entry.durationMin} min`;
+                const isEditing = editingId === entry.id;
+                const displayLegs = entry.legs && entry.legs.length > 1 ? entry.legs : null;
 
                 return (
                   <article key={entry.id} className="history-trip-card">
                     <div className="history-trip-header">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                        <span
-                          className="transit-badge"
-                          style={{
-                            backgroundColor: entry.lineColor,
-                            color: getContrastTextColor(entry.lineColor)
-                          }}
-                        >
-                          <ModeIcon mode={entry.mode} size={13} />
-                          {entry.lineShortName}
-                        </span>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          flexWrap: 'wrap',
+                          minWidth: 0
+                        }}
+                      >
+                        {displayLegs ? (
+                          displayLegs.map((leg, idx) => (
+                            <span
+                              key={`${leg.lineId}-${idx}`}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                            >
+                              <span
+                                className="transit-badge"
+                                style={{
+                                  backgroundColor: leg.lineColor,
+                                  color: getContrastTextColor(leg.lineColor)
+                                }}
+                              >
+                                <ModeIcon mode={leg.mode} size={13} />
+                                {leg.lineShortName}
+                              </span>
+                              {idx < displayLegs.length - 1 && (
+                                <span style={{ fontSize: 11, fontWeight: 800 }}>→</span>
+                              )}
+                            </span>
+                          ))
+                        ) : (
+                          <span
+                            className="transit-badge"
+                            style={{
+                              backgroundColor: entry.lineColor,
+                              color: getContrastTextColor(entry.lineColor)
+                            }}
+                          >
+                            <ModeIcon mode={entry.mode} size={13} />
+                            {entry.lineShortName}
+                          </span>
+                        )}
                         <span
                           className={`history-source-pill ${
                             entry.source === 'auto-gps' ? 'is-auto' : 'is-go'
@@ -374,6 +616,12 @@ export function TripHistoryModal({
                             ? `Auto GPS • ${Math.round(entry.confidence * 100)}%`
                             : 'Mode GO'}
                         </span>
+                        {entry.excludeFromPredictions && (
+                          <span className="history-source-pill is-go" title="Exclu des prévisions">
+                            <EyeOff size={10} style={{ marginRight: 3, verticalAlign: 'middle' }} />
+                            Exclu
+                          </span>
+                        )}
                       </div>
                       <span
                         style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)' }}
@@ -382,9 +630,68 @@ export function TripHistoryModal({
                       </span>
                     </div>
 
-                    <div className="history-trip-route">
-                      <strong>{entry.fromStopName}</strong> → <strong>{entry.toStopName}</strong>
-                    </div>
+                    {isEditing ? (
+                      <div className="history-edit-box">
+                        <div className="history-edit-row">
+                          <input
+                            type="text"
+                            className="planner-input"
+                            value={editLine}
+                            onChange={(e) => setEditLine(e.target.value)}
+                            aria-label="Ligne"
+                            placeholder="Ligne"
+                            style={{ maxWidth: 84 }}
+                          />
+                          <input
+                            type="text"
+                            className="planner-input"
+                            value={editFrom}
+                            onChange={(e) => setEditFrom(e.target.value)}
+                            aria-label="Arrêt de départ"
+                            placeholder="Départ"
+                          />
+                          <input
+                            type="text"
+                            className="planner-input"
+                            value={editTo}
+                            onChange={(e) => setEditTo(e.target.value)}
+                            aria-label="Arrêt d'arrivée"
+                            placeholder="Arrivée"
+                          />
+                        </div>
+                        <div className="history-edit-footer">
+                          <label className="history-exclude-label">
+                            <input
+                              type="checkbox"
+                              checked={editExclude}
+                              onChange={(e) => setEditExclude(e.target.checked)}
+                            />
+                            Exclure des prévisions
+                          </label>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button
+                              type="button"
+                              className="filter-pill"
+                              onClick={() => setEditingId(null)}
+                            >
+                              Annuler
+                            </button>
+                            <button
+                              type="button"
+                              className="filter-pill is-active"
+                              onClick={() => saveEdit(entry.id)}
+                            >
+                              <Check size={12} />
+                              Enregistrer
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="history-trip-route">
+                        <strong>{entry.fromStopName}</strong> → <strong>{entry.toStopName}</strong>
+                      </div>
+                    )}
 
                     <div className="history-trip-meta">
                       <span>
@@ -393,6 +700,18 @@ export function TripHistoryModal({
                       </span>
 
                       <div className="history-trip-actions">
+                        <button
+                          type="button"
+                          className="history-delete-btn"
+                          aria-label={`Modifier le trajet ${entry.lineShortName}`}
+                          onClick={() => {
+                            triggerHaptic('tick', hapticEnabled);
+                            if (isEditing) setEditingId(null);
+                            else startEditing(entry);
+                          }}
+                        >
+                          <Pencil size={13} />
+                        </button>
                         <button
                           type="button"
                           className="filter-pill"

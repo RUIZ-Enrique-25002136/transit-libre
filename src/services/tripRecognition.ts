@@ -252,6 +252,7 @@ export function predictAlightingStopFromHistory(
   const stopScores = new Map<string, { stop: Stop; score: number }>();
 
   for (const entry of history) {
+    if (entry.excludeFromPredictions) continue;
     if (!isSameLineRef(entry, line) || entry.directionIndex !== directionIndex) continue;
 
     const sameOrigin =
@@ -316,6 +317,7 @@ export function predictTripsFromLocation(
   const clusters: HabitCluster[] = [];
 
   for (const entry of history) {
+    if (entry.excludeFromPredictions) continue;
     const originDist = haversineDistance(location, entry.fromCoords);
     if (originDist > 450) continue;
 
@@ -523,6 +525,41 @@ export class TripRecognitionTracker {
       )
     };
 
+    return this.activeTrip;
+  }
+
+  upgradeLineReference(updatedLine: TransitLine): DetectedActiveTrip | null {
+    if (!this.activeTrip || this.activeTrip.line.id !== updatedLine.id) {
+      return this.activeTrip;
+    }
+
+    const dir = updatedLine.directions[this.activeTrip.directionIndex];
+    const stops = dir.stops;
+    const firstPt = this.rideTrack[0] ?? {
+      lat: this.activeTrip.boardingStop.lat,
+      lng: this.activeTrip.boardingStop.lng
+    };
+    const lastPt = this.rideTrack[this.rideTrack.length - 1] ?? {
+      lat: this.activeTrip.currentStop.lat,
+      lng: this.activeTrip.currentStop.lng
+    };
+
+    const boardingStop = findNearestStop(stops, firstPt)?.stop ?? this.activeTrip.boardingStop;
+    const currentNearest = findNearestStop(stops, lastPt);
+    const currentStop = currentNearest?.stop ?? this.activeTrip.currentStop;
+    const nextStop =
+      currentNearest && currentNearest.index + 1 < stops.length
+        ? stops[currentNearest.index + 1]
+        : null;
+
+    this.offRouteCount = 0;
+    this.activeTrip = {
+      ...this.activeTrip,
+      line: updatedLine,
+      boardingStop,
+      currentStop,
+      nextStop
+    };
     return this.activeTrip;
   }
 

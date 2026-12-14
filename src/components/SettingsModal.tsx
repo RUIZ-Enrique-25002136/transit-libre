@@ -11,6 +11,7 @@ import {
   X
 } from 'lucide-react';
 import { PRESET_CITIES } from '../data/presets';
+import { useModalDialog } from '../hooks/useModalNavigation';
 import { geocodeSearch } from '../services/osmService';
 import { discoverFrenchOpenDataFeeds, getScheduleProvider } from '../services/scheduleProvider';
 import {
@@ -60,6 +61,7 @@ export function SettingsModal({
   const [placeQuery, setPlaceQuery] = useState('');
   const [placeResults, setPlaceResults] = useState<GeocodeResult[]>([]);
   const [openDataFeeds, setOpenDataFeeds] = useState<OpenDataFeedInfo[]>([]);
+  const dialogRef = useModalDialog(onClose);
 
   const provider = getScheduleProvider();
 
@@ -81,8 +83,7 @@ export function SettingsModal({
     };
   }, [editingPlace, placeQuery, currentCenter, lines]);
 
-  const displayedPlaceResults =
-    editingPlace && placeQuery.trim().length >= 2 ? placeResults : [];
+  const displayedPlaceResults = editingPlace && placeQuery.trim().length >= 2 ? placeResults : [];
 
   useEffect(() => {
     let cancelled = false;
@@ -95,7 +96,13 @@ export function SettingsModal({
   }, [activeCityName]);
 
   return (
-    <div className="modal-sheet" role="dialog" aria-label="Paramètres">
+    <div
+      ref={dialogRef}
+      className="modal-sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Paramètres"
+    >
       <header className="modal-header">
         <h2 className="modal-title">Paramètres</h2>
         <button
@@ -139,7 +146,10 @@ export function SettingsModal({
             </div>
           </div>
 
-          <div className="settings-row" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
+          <div
+            className="settings-row"
+            style={{ flexDirection: 'column', alignItems: 'flex-start' }}
+          >
             <span style={{ fontSize: 14, fontWeight: 700 }}>Couleur d’accent</span>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               {ACCENT_OPTIONS.map((opt) => {
@@ -174,7 +184,10 @@ export function SettingsModal({
             </div>
           </div>
 
-          <div className="settings-row" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
+          <div
+            className="settings-row"
+            style={{ flexDirection: 'column', alignItems: 'flex-start' }}
+          >
             <span style={{ fontSize: 14, fontWeight: 700 }}>Icône de l’application</span>
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
               {APP_ICON_CONFIGS.map((icon) => {
@@ -219,7 +232,8 @@ export function SettingsModal({
               })}
             </div>
             <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-              L’icône s’applique immédiatement sur le Web / PWA (sur Android natif, l’icône est fixée à la compilation).
+              L’icône s’applique immédiatement sur le Web / PWA (sur Android natif, l’icône est
+              fixée à la compilation).
             </span>
           </div>
         </div>
@@ -242,13 +256,24 @@ export function SettingsModal({
               onClose();
             }}
           >
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 700 }}>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 14,
+                fontWeight: 700
+              }}
+            >
               <Crosshair size={16} style={{ color: 'var(--accent)' }} />
               Utiliser ma position GPS
             </span>
           </button>
 
-          <div className="settings-row" style={{ flexDirection: 'column', alignItems: 'flex-start' }}>
+          <div
+            className="settings-row"
+            style={{ flexDirection: 'column', alignItems: 'flex-start' }}
+          >
             <span style={{ fontSize: 14, fontWeight: 700 }}>Villes prêtes hors-ligne</span>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {PRESET_CITIES.map((city) => {
@@ -284,7 +309,15 @@ export function SettingsModal({
             }}
             onClick={onRefreshOsm}
           >
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 700 }}>
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 14,
+                fontWeight: 700
+              }}
+            >
               <RefreshCw size={16} style={{ color: 'var(--accent)' }} />
               Actualiser les arrêts OpenStreetMap
             </span>
@@ -293,8 +326,19 @@ export function SettingsModal({
 
         <div className="settings-group-title">Flux Open-Data (transport.data.gouv.fr)</div>
         <div className="settings-group">
-          <div className="settings-row" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700 }}>
+          <div
+            className="settings-row"
+            style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}
+          >
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 13,
+                fontWeight: 700
+              }}
+            >
               <Database size={14} style={{ color: 'var(--accent)' }} />
               Mode actuel : {provider.label}
             </span>
@@ -422,7 +466,8 @@ export function SettingsModal({
             <div>
               <div style={{ fontSize: 14, fontWeight: 700 }}>Détection automatique des trajets</div>
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                Reconnaît votre bus par GPS sans le sélectionner et prévoit vos trajets habituels (100 % local)
+                Reconnaît votre bus par GPS sans le sélectionner et prévoit vos trajets habituels
+                (100 % local)
               </div>
             </div>
             <button
@@ -539,7 +584,9 @@ export function SettingsModal({
                   setEditingPlace(null);
                 }}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                <span
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13 }}
+                >
                   <MapPin size={14} style={{ color: 'var(--accent)' }} />
                   <strong>{res.name}</strong> — {res.subtitle}
                 </span>

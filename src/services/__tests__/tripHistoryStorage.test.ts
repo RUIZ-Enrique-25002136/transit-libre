@@ -5,8 +5,12 @@ import {
   computeTripHistoryStats,
   createHistoryEntryFromGoTrip,
   deleteTripHistoryEntry,
+  exportTripHistoryCsv,
+  exportTripHistoryJson,
+  importTripHistoryJson,
   MAX_TRIP_HISTORY_ENTRIES,
-  tripHistoryEntryToPreviewItinerary
+  tripHistoryEntryToPreviewItinerary,
+  updateTripHistoryEntry
 } from '../tripHistoryStorage';
 
 function makeEntry(overrides: Partial<TripHistoryEntry> = {}): TripHistoryEntry {
@@ -180,5 +184,63 @@ describe('tripHistoryStorage', () => {
     expect(preview.legs).toHaveLength(1);
     expect(preview.legs[0].type).toBe('transit');
     expect(preview.legs[0].line?.shortName).toBe('A');
+  });
+
+  it('merges consecutive auto-gps trips within 10 min and 450 m into a multi-leg transfer', () => {
+    const leg1 = makeEntry({
+      id: 'gps-1',
+      lineId: 'aix-a',
+      lineShortName: 'A',
+      startedAt: '2026-12-14T08:00:00.000Z',
+      endedAt: '2026-12-14T08:10:00.000Z',
+      fromStopName: 'Saint-Mitre',
+      toStopName: 'Rotonde',
+      toCoords: { lat: 43.5263, lng: 5.4454 },
+      distanceMeters: 2000,
+      stopsCount: 3
+    });
+    const leg2 = makeEntry({
+      id: 'gps-2',
+      lineId: 'aix-2',
+      lineShortName: '2',
+      startedAt: '2026-12-14T08:14:00.000Z',
+      endedAt: '2026-12-14T08:22:00.000Z',
+      fromStopName: 'Rotonde',
+      toStopName: 'Krypton',
+      fromCoords: { lat: 43.5264, lng: 5.4455 },
+      toCoords: { lat: 43.5112, lng: 5.4461 },
+      distanceMeters: 1500,
+      stopsCount: 2
+    });
+
+    const list1 = appendTripHistory(leg1, []);
+    const list2 = appendTripHistory(leg2, list1);
+    expect(list2).toHaveLength(1);
+    expect(list2[0].legs).toHaveLength(2);
+    expect(list2[0].fromStopName).toBe('Saint-Mitre');
+    expect(list2[0].toStopName).toBe('Krypton');
+    expect(list2[0].distanceMeters).toBe(3500);
+    expect(list2[0].stopsCount).toBe(5);
+  });
+
+  it('supports updating entries and exporting/importing JSON & CSV', () => {
+    const e1 = makeEntry({ id: 'exp-1', lineShortName: 'A' });
+    const updated = updateTripHistoryEntry(
+      'exp-1',
+      { lineShortName: 'A+', excludeFromPredictions: true },
+      [e1]
+    );
+    expect(updated[0].lineShortName).toBe('A+');
+    expect(updated[0].excludeFromPredictions).toBe(true);
+
+    const csv = exportTripHistoryCsv(updated);
+    expect(csv).toContain('lineShortName');
+    expect(csv).toContain('A+');
+
+    const json = exportTripHistoryJson(updated);
+    const imported = importTripHistoryJson(json, []);
+    expect(imported.error).toBeUndefined();
+    expect(imported.importedCount).toBe(1);
+    expect(imported.entries[0].id).toBe('exp-1');
   });
 });

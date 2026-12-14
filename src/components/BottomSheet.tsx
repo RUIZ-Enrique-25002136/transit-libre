@@ -275,7 +275,9 @@ export const BottomSheet = memo(function BottomSheet({
                     {trip.nextDepartureMin !== undefined ? (
                       <>
                         <strong>
-                          {trip.nextDepartureMin === 0 ? 'Imminent' : `${trip.nextDepartureMin} min`}
+                          {trip.nextDepartureMin === 0
+                            ? 'Imminent'
+                            : `${trip.nextDepartureMin} min`}
                         </strong>
                         <span>prochain</span>
                       </>
@@ -293,7 +295,9 @@ export const BottomSheet = memo(function BottomSheet({
         )}
 
         {items.length === 0 ? (
-          <div style={{ padding: '28px 20px', textAlign: 'center', color: 'var(--text-secondary)' }}>
+          <div
+            style={{ padding: '28px 20px', textAlign: 'center', color: 'var(--text-secondary)' }}
+          >
             <div style={{ fontWeight: 700, marginBottom: 6 }}>Aucune ligne dans ce filtre</div>
             <div style={{ fontSize: 13 }}>
               Déplacez la carte ou changez de filtre pour voir toutes les lignes autour de vous.

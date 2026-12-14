@@ -1,4 +1,4 @@
-import { LatLng, TripHistoryEntry, TripItinerary } from '../types/transit';
+import { LatLng, TripHistoryEntry, TripHistoryLeg, TripItinerary } from '../types/transit';
 import { haversineDistance } from '../utils/geo';
 
 export const TRIP_HISTORY_STORAGE_KEY = 'transit_libre_trip_history_v1';
@@ -74,6 +74,26 @@ export function saveTripHistory(entries: TripHistoryEntry[]): void {
   }
 }
 
+function entryToLegs(entry: TripHistoryEntry): TripHistoryLeg[] {
+  if (entry.legs && entry.legs.length > 0) return entry.legs;
+  return [
+    {
+      lineId: entry.lineId,
+      lineShortName: entry.lineShortName,
+      lineLongName: entry.lineLongName,
+      lineColor: entry.lineColor,
+      mode: entry.mode,
+      directionIndex: entry.directionIndex,
+      directionHeadsign: entry.directionHeadsign,
+      fromStopName: entry.fromStopName,
+      toStopName: entry.toStopName,
+      stopsCount: entry.stopsCount,
+      distanceMeters: entry.distanceMeters,
+      durationMin: entry.durationMin
+    }
+  ];
+}
+
 export function appendTripHistory(
   entry: TripHistoryEntry,
   current?: TripHistoryEntry[]
@@ -94,9 +114,166 @@ export function appendTripHistory(
 
   if (isDuplicate) return list;
 
-  const updated = [entry, ...list].slice(0, MAX_TRIP_HISTORY_ENTRIES);
+  // Auto-merge consecutive auto-gps rides into a single transfer trip (< 10 min, < 450 m)
+  const latest = list[0];
+  if (
+    entry.source === 'auto-gps' &&
+    latest &&
+    latest.source === 'auto-gps' &&
+    latest.lineId !== entry.lineId
+  ) {
+    const latestEndMs = Date.parse(latest.endedAt);
+    const gapMs = entryStartMs - latestEndMs;
+    const transferDist = haversineDistance(latest.toCoords, entry.fromCoords);
+    if (Number.isFinite(gapMs) && gapMs >= 0 && gapMs <= 10 * 60000 && transferDist <= 450) {
+      const mergedLegs = [...entryToLegs(latest), ...entryToLegs(entry)];
+      const totalEndMs = Date.parse(entry.endedAt);
+      const totalStartMs = Date.parse(latest.startedAt);
+      const mergedDurationMin =
+        Number.isFinite(totalStartMs) && Number.isFinite(totalEndMs)
+          ? Math.max(1, Math.round((totalEndMs - totalStartMs) / 60000))
+          : latest.durationMin + entry.durationMin;
+
+      const merged: TripHistoryEntry = {
+        ...latest,
+        endedAt: entry.endedAt,
+        durationMin: mergedDurationMin,
+        distanceMeters: latest.distanceMeters + entry.distanceMeters,
+        toStopName: entry.toStopName,
+        toCoords: entry.toCoords,
+        stopsCount: latest.stopsCount + entry.stopsCount,
+        confidence: Number(((latest.confidence + entry.confidence) / 2).toFixed(2)),
+        co2SavedGrams: latest.co2SavedGrams + entry.co2SavedGrams,
+        gpsTrack: downsampleTrack([...latest.gpsTrack, ...entry.gpsTrack], 80),
+        legs: mergedLegs
+      };
+
+      const updated = [merged, ...list.slice(1)].slice(0, MAX_TRIP_HISTORY_ENTRIES);
+      saveTripHistory(updated);
+      return updated;
+    }
+  }
+
+  const normalizedEntry: TripHistoryEntry = entry.legs?.length
+    ? entry
+    : { ...entry, legs: entryToLegs(entry) };
+
+  const updated = [normalizedEntry, ...list].slice(0, MAX_TRIP_HISTORY_ENTRIES);
   saveTripHistory(updated);
   return updated;
+}
+
+export function updateTripHistoryEntry(
+  id: string,
+  patch: Partial<
+    Pick<
+      TripHistoryEntry,
+      'lineShortName' | 'fromStopName' | 'toStopName' | 'excludeFromPredictions' | 'note'
+    >
+  >,
+  current?: TripHistoryEntry[]
+): TripHistoryEntry[] {
+  const list = current ?? loadTripHistory();
+  const updated = list.map((item) => (item.id === id ? { ...item, ...patch } : item));
+  saveTripHistory(updated);
+  return updated;
+}
+
+function escapeCsvCell(value: string | number | boolean): string {
+  const str = String(value);
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function exportTripHistoryJson(entries: TripHistoryEntry[]): string {
+  return JSON.stringify(
+    {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      entries
+    },
+    null,
+    2
+  );
+}
+
+export function exportTripHistoryCsv(entries: TripHistoryEntry[]): string {
+  const header = [
+    'id',
+    'source',
+    'startedAt',
+    'endedAt',
+    'durationMin',
+    'distanceMeters',
+    'lineShortName',
+    'mode',
+    'fromStopName',
+    'toStopName',
+    'stopsCount',
+    'co2SavedGrams'
+  ].join(',');
+
+  const rows = entries.map((e) =>
+    [
+      e.id,
+      e.source,
+      e.startedAt,
+      e.endedAt,
+      e.durationMin,
+      e.distanceMeters,
+      e.legs && e.legs.length > 1
+        ? e.legs.map((l) => l.lineShortName).join(' > ')
+        : e.lineShortName,
+      e.mode,
+      e.fromStopName,
+      e.toStopName,
+      e.stopsCount,
+      e.co2SavedGrams
+    ]
+      .map(escapeCsvCell)
+      .join(',')
+  );
+
+  return [header, ...rows].join('\n');
+}
+
+export function importTripHistoryJson(
+  rawJson: string,
+  current?: TripHistoryEntry[]
+): { entries: TripHistoryEntry[]; importedCount: number; error?: string } {
+  const existing = current ?? loadTripHistory();
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    const rawList = Array.isArray(parsed)
+      ? parsed
+      : parsed &&
+          typeof parsed === 'object' &&
+          Array.isArray((parsed as { entries?: unknown }).entries)
+        ? (parsed as { entries: unknown[] }).entries
+        : null;
+
+    if (!rawList) {
+      return { entries: existing, importedCount: 0, error: 'Format JSON invalide.' };
+    }
+
+    const valid = rawList.filter(isValidTripHistoryEntry);
+    if (valid.length === 0) {
+      return { entries: existing, importedCount: 0, error: 'Aucun trajet valide trouvé.' };
+    }
+
+    const existingIds = new Set(existing.map((e) => e.id));
+    const newOnes = valid.filter((e) => !existingIds.has(e.id));
+    const merged = [...newOnes, ...existing]
+      .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
+      .slice(0, MAX_TRIP_HISTORY_ENTRIES);
+
+    saveTripHistory(merged);
+    return { entries: merged, importedCount: newOnes.length };
+  } catch {
+    return { entries: existing, importedCount: 0, error: 'Impossible de lire le fichier JSON.' };
+  }
 }
 
 export function deleteTripHistoryEntry(
@@ -212,6 +389,26 @@ export function createHistoryEntryFromGoTrip(
     Math.round(haversineDistance(firstPt, lastPt))
   );
 
+  const historyLegs: TripHistoryLeg[] = transitLegs.map((leg) => {
+    const legLine = leg.line!;
+    const legDirIdx: 0 | 1 = leg.directionIndex ?? 0;
+    const legDir = legLine.directions[legDirIdx];
+    return {
+      lineId: legLine.id,
+      lineShortName: legLine.shortName,
+      lineLongName: legLine.longName,
+      lineColor: legLine.color,
+      mode: legLine.mode,
+      directionIndex: legDirIdx,
+      directionHeadsign: legDir?.headsign || leg.toName,
+      fromStopName: leg.fromName,
+      toStopName: leg.toName,
+      stopsCount: Math.max(1, leg.stopsCount ?? 1),
+      distanceMeters: Math.round(leg.distanceMeters),
+      durationMin: Math.max(1, leg.durationMin)
+    };
+  });
+
   return {
     id: `go-${startedAt.getTime()}-${line.id}`,
     source: 'go',
@@ -233,7 +430,8 @@ export function createHistoryEntryFromGoTrip(
     stopsCount: Math.max(1, totalTransitStops),
     confidence: 1,
     co2SavedGrams: trip.co2SavedGrams || Math.round(distanceMeters * 0.14),
-    gpsTrack: downsampleTrack(combinedPoly.length >= 2 ? combinedPoly : [firstPt, lastPt], 80)
+    gpsTrack: downsampleTrack(combinedPoly.length >= 2 ? combinedPoly : [firstPt, lastPt], 80),
+    legs: historyLegs
   };
 }
 

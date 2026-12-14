@@ -3,6 +3,11 @@ import { Bell, BellOff, BellRing, ChevronRight, Flag, Navigation, X } from 'luci
 import { TripItinerary } from '../types/transit';
 import { formatClockTime, formatDistance, haversineDistance } from '../utils/geo';
 import { triggerHaptic } from '../utils/haptics';
+import {
+  requestNotificationPermission,
+  sendTransitNotification,
+  watchUserPosition
+} from '../utils/nativePlatform';
 
 interface GoNavigationOverlayProps {
   trip: TripItinerary;
@@ -32,35 +37,28 @@ export function GoNavigationOverlay({ trip, hapticEnabled, onStopGo }: GoNavigat
         : `Vous approchez de ${stopName} !`;
 
       if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-        navigator.vibrate([250, 120, 250, 120, 400]);
-      }
-      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
         try {
-          new Notification(title, {
-            body: `Vous approchez de ${stopName}`
-          });
+          navigator.vibrate([250, 120, 250, 120, 400]);
         } catch {
-          // Ignore Notification constructor errors in restricted webviews
+          // Ignore vibration errors
         }
       }
+      sendTransitNotification(title, `Vous approchez de ${stopName}`, 1001 + safeIndex);
       setAlertBannerText(banner);
     },
-    []
+    [safeIndex]
   );
 
-  // Watch GPS position when descent alerts are enabled
+  // Watch GPS position when descent alerts are enabled (#19)
   useEffect(() => {
-    if (!alertsEnabled || !targetPoint || !('geolocation' in navigator)) {
+    if (!alertsEnabled || !targetPoint) {
       return;
     }
 
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
+    return watchUserPosition(
+      (sample) => {
         const dist = Math.round(
-          haversineDistance(
-            { lat: pos.coords.latitude, lng: pos.coords.longitude },
-            targetPoint
-          )
+          haversineDistance({ lat: sample.lat, lng: sample.lng }, targetPoint)
         );
         setGpsDistanceMeters(dist);
         if (dist <= 250 && !alertedLegsRef.current.has(safeIndex) && currentLeg) {
@@ -73,10 +71,6 @@ export function GoNavigationOverlay({ trip, hapticEnabled, onStopGo }: GoNavigat
       },
       { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
     );
-
-    return () => {
-      navigator.geolocation.clearWatch(watchId);
-    };
   }, [alertsEnabled, targetPoint, safeIndex, currentLeg, triggerDescentAlert]);
 
   if (trip.legs.length === 0 || !currentLeg) return null;
@@ -87,8 +81,8 @@ export function GoNavigationOverlay({ trip, hapticEnabled, onStopGo }: GoNavigat
     currentLeg.type === 'walk'
       ? `Marchez vers ${currentLeg.toName}`
       : currentLeg.type === 'bike'
-      ? `Roulez à vélo vers ${currentLeg.toName}`
-      : `Prenez ${currentLeg.line?.shortName} jusqu’à ${currentLeg.toName}`;
+        ? `Roulez à vélo vers ${currentLeg.toName}`
+        : `Prenez ${currentLeg.line?.shortName} jusqu’à ${currentLeg.toName}`;
 
   const instructionSubtitle =
     currentLeg.type === 'walk' || currentLeg.type === 'bike'
@@ -100,10 +94,8 @@ export function GoNavigationOverlay({ trip, hapticEnabled, onStopGo }: GoNavigat
   const handleToggleAlerts = () => {
     const next = !alertsEnabled;
     setAlertsEnabled(next);
-    if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
-      Notification.requestPermission().catch(() => {
-        // Ignore permission errors
-      });
+    if (next) {
+      requestNotificationPermission().catch(() => {});
     }
     if (!next) {
       setAlertBannerText(null);
@@ -130,9 +122,7 @@ export function GoNavigationOverlay({ trip, hapticEnabled, onStopGo }: GoNavigat
           <span>Arrivée {formatClockTime(trip.arrivalTime)}</span>
         </div>
 
-        <div style={{ fontSize: 18, fontWeight: 900, lineHeight: 1.2 }}>
-          {instructionTitle}
-        </div>
+        <div style={{ fontSize: 18, fontWeight: 900, lineHeight: 1.2 }}>{instructionTitle}</div>
         <div style={{ fontSize: 13, fontWeight: 600, opacity: 0.92 }}>
           {instructionSubtitle}
           {alertsEnabled && gpsDistanceMeters !== null && (
@@ -248,9 +238,7 @@ export function GoNavigationOverlay({ trip, hapticEnabled, onStopGo }: GoNavigat
             <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600 }}>
               Durée totale estimée
             </div>
-            <div style={{ fontSize: 17, fontWeight: 900 }}>
-              {trip.totalDurationMin} min
-            </div>
+            <div style={{ fontSize: 17, fontWeight: 900 }}>{trip.totalDurationMin} min</div>
           </div>
 
           <button

@@ -29,11 +29,7 @@ function getMinutesBetweenStops(mode: TransportMode): number {
   }
 }
 
-function computeStopOffsetMin(
-  dir: LineDirection,
-  stopIndex: number,
-  mode: TransportMode
-): number {
+function computeStopOffsetMin(dir: LineDirection, stopIndex: number, mode: TransportMode): number {
   if (stopIndex <= 0 || dir.stops.length < 2) return 0;
   const clampedIdx = Math.min(stopIndex, dir.stops.length - 1);
   let directMeters = 0;
@@ -46,21 +42,17 @@ function computeStopOffsetMin(
     mode === 'metro'
       ? 30
       : mode === 'tram'
-      ? 20
-      : mode === 'rail'
-      ? 60
-      : roadMeters > 6000 || avgSpacing > 1800
-      ? 46
-      : 18;
+        ? 20
+        : mode === 'rail'
+          ? 60
+          : roadMeters > 6000 || avgSpacing > 1800
+            ? 46
+            : 18;
   const distanceMin = (roadMeters / 1000 / speedKmh) * 60 + clampedIdx * 0.5;
   return Math.max(distanceMin, clampedIdx * getMinutesBetweenStops(mode));
 }
 
-function getHeadwayForHour(
-  hour: number,
-  freqPeak: number,
-  freqOffPeak: number
-): number {
+function getHeadwayForHour(hour: number, freqPeak: number, freqOffPeak: number): number {
   const isMorningPeak = hour >= 7 && hour < 10;
   const isEveningPeak = hour >= 16 && hour < 20;
   const isLateNight = hour >= 22 || hour < 6;
@@ -95,11 +87,7 @@ export function getUpcomingDepartures(
 
   while (cursorMin <= endMin + 120 && departures.length < count) {
     const hourOfCursor = Math.floor(cursorMin / 60) % 24;
-    const headway = getHeadwayForHour(
-      hourOfCursor,
-      dir.frequencyPeakMin,
-      dir.frequencyOffPeakMin
-    );
+    const headway = getHeadwayForHour(hourOfCursor, dir.frequencyPeakMin, dir.frequencyOffPeakMin);
 
     if (cursorMin >= nowMinOfDay - 0.3) {
       const slotKey = `${line.id}-${directionIndex}-${slot}`;
@@ -109,7 +97,10 @@ export function getUpcomingDepartures(
 
       const scheduledTime = new Date(baseMidnight.getTime() + cursorMin * 60000);
       const estimatedTime = new Date(scheduledTime.getTime() + delayMin * 60000);
-      const minutesAway = Math.max(0, Math.round((estimatedTime.getTime() - now.getTime()) / 60000));
+      const minutesAway = Math.max(
+        0,
+        Math.round((estimatedTime.getTime() - now.getTime()) / 60000)
+      );
 
       const occRand = seededUnit(`${slotKey}-occ`);
       const occupancy: Departure['occupancy'] =

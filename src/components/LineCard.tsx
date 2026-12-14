@@ -38,10 +38,7 @@ export const LineCard = memo(function LineCard({
   const secondaryDeps = departures.slice(1, 3);
 
   return (
-    <article
-      className="line-card"
-      style={{ backgroundColor: line.color, color: textColor }}
-    >
+    <article className="line-card" style={{ backgroundColor: line.color, color: textColor }}>
       <button
         type="button"
         className="line-card-overlay-btn"

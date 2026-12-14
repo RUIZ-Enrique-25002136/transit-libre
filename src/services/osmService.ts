@@ -9,7 +9,11 @@ import {
 } from '../types/transit';
 import { haversineDistance } from '../utils/geo';
 
-const OSM_API_BASE = 'https://api.openstreetmap.org/api/0.6';
+const OVERPASS_ENDPOINTS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://lz4.overpass-api.de/api/interpreter'
+];
 
 const VIBRANT_PALETTE = [
   '#0072CE',
@@ -106,6 +110,100 @@ function isTransitStopNode(node: OsmNode): boolean {
   );
 }
 
+export function clampTransitBounds(bounds: MapBounds, center: LatLng): MapBounds {
+  const rawHalfLat = Math.abs(bounds.north - bounds.south) / 2;
+  const rawHalfLng = Math.abs(bounds.east - bounds.west) / 2;
+  const halfLat = Math.max(0.003, Math.min(0.035, rawHalfLat || 0.009));
+  const halfLng = Math.max(0.003, Math.min(0.035, rawHalfLng || 0.012));
+  return {
+    south: center.lat - halfLat,
+    north: center.lat + halfLat,
+    west: center.lng - halfLng,
+    east: center.lng + halfLng
+  };
+}
+
+export function buildOverpassTransitQuery(bounds: MapBounds): string {
+  const bbox = `${bounds.south.toFixed(5)},${bounds.west.toFixed(5)},${bounds.north.toFixed(5)},${bounds.east.toFixed(5)}`;
+  return `[out:json][timeout:12];
+(
+  node["highway"="bus_stop"](${bbox});
+  node["public_transport"~"platform|stop_position"](${bbox});
+  node["railway"~"tram_stop|station|halt"](${bbox});
+  relation["type"="route"]["route"~"^(bus|tram|subway|light_rail|trolleybus|train|coach)$"](${bbox});
+);
+out body;
+>;
+out skel qt;`;
+}
+
+export function buildOverpassRelationQuery(relationId: number): string {
+  const safeId = Math.max(1, Math.floor(relationId));
+  return `[out:json][timeout:12];
+relation(${safeId});
+out body;
+>;
+out skel qt;`;
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function postOverpassQuery(query: string, signal?: AbortSignal): Promise<OsmElement[]> {
+  for (let i = 0; i < OVERPASS_ENDPOINTS.length; i++) {
+    if (signal?.aborted) return [];
+    const endpoint = OVERPASS_ENDPOINTS[i];
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    signal?.addEventListener('abort', onExternalAbort, { once: true });
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
+        },
+        body: `data=${encodeURIComponent(query)}`,
+        signal: controller.signal
+      });
+      clearTimeout(timeoutId);
+      signal?.removeEventListener('abort', onExternalAbort);
+
+      if (res.ok) {
+        const json = (await res.json()) as { elements?: OsmElement[] };
+        return Array.isArray(json.elements) ? json.elements : [];
+      }
+
+      if ((res.status === 429 || res.status >= 500) && i < OVERPASS_ENDPOINTS.length - 1) {
+        await sleepWithAbort(250 * (i + 1), signal);
+        continue;
+      }
+      return [];
+    } catch {
+      clearTimeout(timeoutId);
+      signal?.removeEventListener('abort', onExternalAbort);
+      if (signal?.aborted) return [];
+      if (i < OVERPASS_ENDPOINTS.length - 1) {
+        await sleepWithAbort(250 * (i + 1), signal);
+      }
+    }
+  }
+  return [];
+}
+
 function buildDirectionFromOsmRelation(
   rel: OsmRelation,
   nodeMap: Map<number, OsmNode>,
@@ -133,7 +231,6 @@ function buildDirectionFromOsmRelation(
       if (isStopRole && node.tags?.name) {
         const name = node.tags.name;
         const lastStop = stops[stops.length - 1];
-        // Deduplicate PTv2 consecutive stop_position + platform for same stop
         if (lastStop && lastStop.name.toLowerCase() === name.toLowerCase()) {
           continue;
         }
@@ -152,18 +249,13 @@ function buildDirectionFromOsmRelation(
         const n = nodeMap.get(nid);
         if (!n) continue;
         const prev = polyline[polyline.length - 1];
-        if (
-          !prev ||
-          Math.abs(prev.lat - n.lat) > 0.00002 ||
-          Math.abs(prev.lng - n.lon) > 0.00002
-        ) {
+        if (!prev || Math.abs(prev.lat - n.lat) > 0.00002 || Math.abs(prev.lng - n.lon) > 0.00002) {
           polyline.push({ lat: n.lat, lng: n.lon });
         }
       }
     }
   }
 
-  // Keep relations that cross the viewport via ways even if no stop node fell inside the tight bbox
   if (stops.length === 0) {
     if (polyline.length === 0) return null;
     const mid = polyline[Math.floor(polyline.length / 2)];
@@ -251,75 +343,40 @@ function clusterStopsIntoLocalLines(stops: Stop[], center: LatLng): TransitLine[
   return lines;
 }
 
-async function fetchMapJsonBbox(
-  center: LatLng,
-  halfLat: number,
-  halfLng: number,
-  signal?: AbortSignal
-): Promise<{ status: number; elements: OsmElement[] }> {
-  const w = (center.lng - halfLng).toFixed(5);
-  const s = (center.lat - halfLat).toFixed(5);
-  const e = (center.lng + halfLng).toFixed(5);
-  const n = (center.lat + halfLat).toFixed(5);
-
-  const controller = new AbortController();
-  const onExternalAbort = () => controller.abort();
-  signal?.addEventListener('abort', onExternalAbort, { once: true });
-  const timeoutId = setTimeout(() => controller.abort(), 11000);
-
-  try {
-    const res = await fetch(`${OSM_API_BASE}/map.json?bbox=${w},${s},${e},${n}`, {
-      signal: controller.signal
-    });
-    clearTimeout(timeoutId);
-    signal?.removeEventListener('abort', onExternalAbort);
-    if (!res.ok) return { status: res.status, elements: [] };
-    const json = (await res.json()) as { elements?: OsmElement[] };
-    return { status: res.status, elements: Array.isArray(json.elements) ? json.elements : [] };
-  } catch {
-    clearTimeout(timeoutId);
-    signal?.removeEventListener('abort', onExternalAbort);
-    return { status: 0, elements: [] };
-  }
-}
-
 export async function fetchOsmTransitInBounds(
-  _bounds: MapBounds,
+  bounds: MapBounds,
   center: LatLng,
   signal?: AbortSignal
 ): Promise<{ lines: TransitLine[]; stops: Stop[] }> {
-  const cacheKey = `${center.lat.toFixed(3)}:${center.lng.toFixed(3)}`;
+  const safeBounds = clampTransitBounds(bounds, center);
+  const spanKey = Math.round(((safeBounds.north - safeBounds.south) / 2) * 1000);
+  const cacheKey = `${center.lat.toFixed(3)}:${center.lng.toFixed(3)}:${spanKey}`;
   const cached = memoryCache.get(cacheKey);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
     return { lines: cached.lines, stops: cached.stops };
   }
 
-  const localKey = `transit_osm06_${cacheKey}`;
-  try {
-    const rawLocal = localStorage.getItem(localKey);
-    if (rawLocal) {
-      const parsed = JSON.parse(rawLocal) as {
-        timestamp: number;
-        lines: TransitLine[];
-        stops: Stop[];
-      };
-      if (Date.now() - parsed.timestamp < CACHE_TTL_MS && parsed.lines.length > 0) {
-        memoryCache.set(cacheKey, parsed);
-        return { lines: parsed.lines, stops: parsed.stops };
+  const localKey = `transit_overpass_${cacheKey}`;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const rawLocal = localStorage.getItem(localKey);
+      if (rawLocal) {
+        const parsed = JSON.parse(rawLocal) as {
+          timestamp: number;
+          lines: TransitLine[];
+          stops: Stop[];
+        };
+        if (Date.now() - parsed.timestamp < CACHE_TTL_MS && parsed.lines.length > 0) {
+          memoryCache.set(cacheKey, parsed);
+          return { lines: parsed.lines, stops: parsed.stops };
+        }
       }
+    } catch {
+      // Ignore storage read errors
     }
-  } catch {
-    // Ignore storage read errors
   }
 
-  const initial = await fetchMapJsonBbox(center, 0.0028, 0.0038, signal);
-  let elements = initial.elements;
-  if (initial.status === 400 && !signal?.aborted) {
-    // Area too dense (>50k nodes): retry with tighter bbox
-    const tighter = await fetchMapJsonBbox(center, 0.0016, 0.0022, signal);
-    elements = tighter.elements;
-  }
-
+  const elements = await postOverpassQuery(buildOverpassTransitQuery(safeBounds), signal);
   if (elements.length === 0 || signal?.aborted) {
     return { lines: [], stops: [] };
   }
@@ -382,9 +439,7 @@ export async function fetchOsmTransitInBounds(
     if (!existing) {
       grouped.set(key, {
         shortName: shortName.slice(0, 10),
-        longName:
-          tags.name ||
-          `${dir.stops[0].name} ↔ ${dir.stops[dir.stops.length - 1].name}`,
+        longName: tags.name || `${dir.stops[0].name} ↔ ${dir.stops[dir.stops.length - 1].name}`,
         mode,
         color: normalizeColor(tags.colour || tags.color, key),
         operator: tags.operator || tags.network,
@@ -429,37 +484,38 @@ export async function fetchOsmTransitInBounds(
   if (result.lines.length > 0 || result.stops.length > 0) {
     const payload = { timestamp: Date.now(), ...result };
     memoryCache.set(cacheKey, payload);
-    try {
-      // Prune expired entries and cap cached zones to 15 to respect localStorage quota
-      const entries: Array<{ key: string; ts: number }> = [];
-      const expiredKeys: string[] = [];
-      const nowMs = Date.now();
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (!k || !k.startsWith('transit_osm06_')) continue;
-        try {
-          const item = JSON.parse(localStorage.getItem(k) || '{}') as { timestamp?: number };
-          if (!item.timestamp || nowMs - item.timestamp >= CACHE_TTL_MS) {
+    if (typeof localStorage !== 'undefined') {
+      try {
+        const entries: Array<{ key: string; ts: number }> = [];
+        const expiredKeys: string[] = [];
+        const nowMs = Date.now();
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (!k || !k.startsWith('transit_overpass_')) continue;
+          try {
+            const item = JSON.parse(localStorage.getItem(k) || '{}') as { timestamp?: number };
+            if (!item.timestamp || nowMs - item.timestamp >= CACHE_TTL_MS) {
+              expiredKeys.push(k);
+            } else {
+              entries.push({ key: k, ts: item.timestamp });
+            }
+          } catch {
             expiredKeys.push(k);
-          } else {
-            entries.push({ key: k, ts: item.timestamp });
           }
-        } catch {
-          expiredKeys.push(k);
         }
-      }
-      for (const expired of expiredKeys) {
-        localStorage.removeItem(expired);
-      }
-      if (entries.length >= 15) {
-        entries.sort((a, b) => a.ts - b.ts);
-        for (const old of entries.slice(0, entries.length - 14)) {
-          localStorage.removeItem(old.key);
+        for (const expired of expiredKeys) {
+          localStorage.removeItem(expired);
         }
+        if (entries.length >= 15) {
+          entries.sort((a, b) => a.ts - b.ts);
+          for (const old of entries.slice(0, entries.length - 14)) {
+            localStorage.removeItem(old.key);
+          }
+        }
+        localStorage.setItem(localKey, JSON.stringify(payload));
+      } catch {
+        // Ignore storage quota errors
       }
-      localStorage.setItem(localKey, JSON.stringify(payload));
-    } catch {
-      // Ignore storage quota errors
     }
   }
 
@@ -469,50 +525,31 @@ export async function fetchOsmTransitInBounds(
 export async function fetchFullOsmRelation(
   relationId: number,
   mode: TransportMode,
-  shortName: string
+  shortName: string,
+  signal?: AbortSignal
 ): Promise<LineDirection | null> {
   const cached = fullRelationCache.get(relationId);
   if (cached) return cached;
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 10000);
-  try {
-    const res = await fetch(`${OSM_API_BASE}/relation/${relationId}/full.json`, {
-      signal: controller.signal
-    });
-    clearTimeout(timeoutId);
-    if (!res.ok) return null;
-    const json = (await res.json()) as { elements?: OsmElement[] };
-    const elements = json.elements ?? [];
-    if (elements.length === 0) return null;
+  const elements = await postOverpassQuery(buildOverpassRelationQuery(relationId), signal);
+  if (elements.length === 0 || signal?.aborted) return null;
 
-    const nodeMap = new Map<number, OsmNode>();
-    const wayMap = new Map<number, OsmWay>();
-    let targetRel: OsmRelation | null = null;
+  const nodeMap = new Map<number, OsmNode>();
+  const wayMap = new Map<number, OsmWay>();
+  let targetRel: OsmRelation | null = null;
 
-    for (const el of elements) {
-      if (el.type === 'node') nodeMap.set(el.id, el);
-      else if (el.type === 'way') wayMap.set(el.id, el);
-      else if (el.type === 'relation' && el.id === relationId) targetRel = el;
-    }
-
-    if (!targetRel) return null;
-    const dir = buildDirectionFromOsmRelation(
-      targetRel,
-      nodeMap,
-      wayMap,
-      mode,
-      shortName,
-      true
-    );
-    if (dir) {
-      fullRelationCache.set(relationId, dir);
-    }
-    return dir;
-  } catch {
-    clearTimeout(timeoutId);
-    return null;
+  for (const el of elements) {
+    if (el.type === 'node') nodeMap.set(el.id, el);
+    else if (el.type === 'way') wayMap.set(el.id, el);
+    else if (el.type === 'relation' && el.id === relationId) targetRel = el;
   }
+
+  if (!targetRel) return null;
+  const dir = buildDirectionFromOsmRelation(targetRel, nodeMap, wayMap, mode, shortName, true);
+  if (dir) {
+    fullRelationCache.set(relationId, dir);
+  }
+  return dir;
 }
 
 export async function fetchOsmTransitLines(
@@ -521,8 +558,7 @@ export async function fetchOsmTransitLines(
   signal?: AbortSignal
 ): Promise<{ lines: TransitLine[]; stops: Stop[]; stopCount: number }> {
   const latDelta = radiusMeters / 111320;
-  const lngDelta =
-    radiusMeters / (111320 * Math.max(0.25, Math.cos((center.lat * Math.PI) / 180)));
+  const lngDelta = radiusMeters / (111320 * Math.max(0.25, Math.cos((center.lat * Math.PI) / 180)));
   const bounds: MapBounds = {
     south: center.lat - latDelta,
     north: center.lat + latDelta,
@@ -536,14 +572,18 @@ export async function fetchOsmTransitLines(
 export async function fetchOsrmRoute(
   from: LatLng,
   to: LatLng,
-  profile: 'foot' | 'bike' | 'driving'
+  profile: 'foot' | 'bike' | 'driving',
+  signal?: AbortSignal
 ): Promise<{ durationMin: number; distanceMeters: number; polyline: LatLng[] } | null> {
   const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  signal?.addEventListener('abort', onExternalAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), 4000);
   try {
     const url = `https://router.project-osrm.org/route/v1/${profile}/${from.lng},${from.lat};${to.lng},${to.lat}?overview=simplified&geometries=geojson`;
     const res = await fetch(url, { signal: controller.signal });
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
     if (!res.ok) return null;
     const json = (await res.json()) as {
       routes?: Array<{
@@ -556,9 +596,7 @@ export async function fetchOsrmRoute(
     if (!route) return null;
     const coords = route.geometry?.coordinates ?? [];
     const polyline: LatLng[] =
-      coords.length >= 2
-        ? coords.map(([lng, lat]) => ({ lat, lng }))
-        : [from, to];
+      coords.length >= 2 ? coords.map(([lng, lat]) => ({ lat, lng })) : [from, to];
 
     return {
       durationMin: Math.max(1, Math.round(route.duration / 60)),
@@ -567,17 +605,69 @@ export async function fetchOsrmRoute(
     };
   } catch {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
     return null;
+  }
+}
+
+async function fetchNominatimPlaces(
+  query: string,
+  viewbox: string,
+  bounded: boolean,
+  signal?: AbortSignal
+): Promise<GeocodeResult[]> {
+  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=6&addressdetails=1&accept-language=fr&viewbox=${encodeURIComponent(
+    viewbox
+  )}${bounded ? '&bounded=1' : ''}&q=${encodeURIComponent(query)}`;
+
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  signal?.addEventListener('abort', onExternalAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
+    if (!res.ok) return [];
+
+    const data = (await res.json()) as Array<{
+      place_id: number;
+      display_name: string;
+      lat: string;
+      lon: string;
+    }>;
+
+    return data
+      .map((item) => {
+        const parts = item.display_name.split(',').map((p) => p.trim());
+        const lat = parseFloat(item.lat);
+        const lng = parseFloat(item.lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+        return {
+          id: `nom-${item.place_id}`,
+          name: parts[0] || item.display_name,
+          subtitle: parts.slice(1, 3).join(', '),
+          lat,
+          lng,
+          kind: 'place' as const
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+  } catch {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
+    return [];
   }
 }
 
 export async function geocodeSearch(
   query: string,
   biasCenter: LatLng,
-  localLines: TransitLine[]
+  localLines: TransitLine[],
+  signal?: AbortSignal
 ): Promise<GeocodeResult[]> {
   const trimmed = query.trim().toLowerCase();
-  if (trimmed.length < 2) return [];
+  if (trimmed.length < 2 || signal?.aborted) return [];
 
   const stopResults: GeocodeResult[] = [];
   const seenStopNames = new Set<string>();
@@ -600,39 +690,28 @@ export async function geocodeSearch(
     if (stopResults.length >= 4) break;
   }
 
-  try {
-    const delta = 0.25;
-    const viewbox = `${biasCenter.lng - delta},${biasCenter.lat + delta},${biasCenter.lng + delta},${biasCenter.lat - delta}`;
-    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&addressdetails=1&accept-language=fr&viewbox=${encodeURIComponent(
-      viewbox
-    )}&q=${encodeURIComponent(query)}`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(timer);
-    if (!res.ok) return stopResults;
+  const delta = 0.22;
+  const viewbox = `${biasCenter.lng - delta},${biasCenter.lat + delta},${biasCenter.lng + delta},${biasCenter.lat - delta}`;
 
-    const data = (await res.json()) as Array<{
-      place_id: number;
-      display_name: string;
-      lat: string;
-      lon: string;
-    }>;
-
-    const placeResults: GeocodeResult[] = data.map((item) => {
-      const parts = item.display_name.split(',').map((p) => p.trim());
-      return {
-        id: `nom-${item.place_id}`,
-        name: parts[0] || item.display_name,
-        subtitle: parts.slice(1, 3).join(', '),
-        lat: parseFloat(item.lat),
-        lng: parseFloat(item.lon),
-        kind: 'place'
-      };
-    });
-
-    return [...stopResults, ...placeResults].slice(0, 8);
-  } catch {
-    return stopResults;
+  let placeResults = await fetchNominatimPlaces(query, viewbox, true, signal);
+  if (placeResults.length === 0 && !signal?.aborted) {
+    placeResults = await fetchNominatimPlaces(query, viewbox, false, signal);
   }
+
+  // Deduplicate by normalized name + proximity (<120m) and sort by distance to biasCenter
+  const dedupedPlaces: GeocodeResult[] = [];
+  for (const place of placeResults.sort(
+    (a, b) => haversineDistance(biasCenter, a) - haversineDistance(biasCenter, b)
+  )) {
+    const norm = place.name.trim().toLowerCase();
+    const isDup = dedupedPlaces.some(
+      (existing) =>
+        existing.name.trim().toLowerCase() === norm && haversineDistance(existing, place) < 120
+    );
+    if (!isDup) {
+      dedupedPlaces.push(place);
+    }
+  }
+
+  return [...stopResults, ...dedupedPlaces].slice(0, 8);
 }

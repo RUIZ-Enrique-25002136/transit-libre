@@ -374,9 +374,7 @@ export function TransitMap({
 
     const tripLineIds = activeTrip
       ? new Set(
-          activeTrip.legs
-            .map((leg) => leg.line?.id)
-            .filter((id): id is string => Boolean(id))
+          activeTrip.legs.map((leg) => leg.line?.id).filter((id): id is string => Boolean(id))
         )
       : null;
 
@@ -384,8 +382,8 @@ export function TransitMap({
       ? activeTrip
         ? liveVehicles.filter((v) => tripLineIds?.has(v.lineId))
         : selectedLine
-        ? liveVehicles.filter((v) => v.lineId === selectedLine.id)
-        : liveVehicles
+          ? liveVehicles.filter((v) => v.lineId === selectedLine.id)
+          : liveVehicles
       : [];
 
     const activeIds = new Set(visibleVehicles.map((v) => v.id));

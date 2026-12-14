@@ -271,5 +271,64 @@ describe('tripRecognition', () => {
     expect(predictions[0].toStopName).toBe('Krypton');
     expect(predictions[0].occurrences).toBe(2);
     expect(predictions[0].reasonLabel).toContain('Trajet habituel');
+
+    // Excluded entries are ignored by predictions (#20)
+    const excludedHistory = history.map((h) => ({ ...h, excludeFromPredictions: true }));
+    expect(
+      predictTripsFromLocation(
+        { lat: 43.5351, lng: 5.4202 },
+        excludedHistory,
+        [LINE_A, LINE_B],
+        nowMorning,
+        2
+      )
+    ).toHaveLength(0);
+  });
+
+  it('upgrades a partial OSM line in place during active tracking without resetting (#16)', () => {
+    const partialLine: TransitLine = {
+      ...LINE_A,
+      directions: [
+        {
+          ...LINE_A.directions[0],
+          stops: LINE_A.directions[0].stops.slice(0, 3),
+          polyline: LINE_A.directions[0].polyline.slice(0, 3),
+          osmRelationId: 999,
+          isFullLoaded: false
+        },
+        LINE_A.directions[1]
+      ]
+    };
+
+    const tracker = new TripRecognitionTracker();
+    const t0 = Date.UTC(2026, 11, 14, 9, 0, 0);
+    const samples: GpsSample[] = [
+      { lat: 43.535, lng: 5.42, timestamp: t0, speedMps: 8 },
+      { lat: 43.533, lng: 5.425, timestamp: t0 + 25000, speedMps: 8 },
+      { lat: 43.531, lng: 5.43, timestamp: t0 + 50000, speedMps: 8 }
+    ];
+
+    for (const s of samples) {
+      tracker.pushSample(s, [partialLine], []);
+    }
+    expect(tracker.getActiveTrip()).not.toBeNull();
+
+    const upgraded = tracker.upgradeLineReference({
+      ...LINE_A,
+      directions: [
+        { ...LINE_A.directions[0], osmRelationId: 999, isFullLoaded: true },
+        LINE_A.directions[1]
+      ]
+    });
+    expect(upgraded?.line.directions[0].stops).toHaveLength(5);
+
+    // Continuing toward Krypton (beyond partial bbox) stays active without premature alighting
+    const nextRes = tracker.pushSample(
+      { lat: 43.5226, lng: 5.4445, timestamp: t0 + 95000, speedMps: 8 },
+      [LINE_A],
+      []
+    );
+    expect(nextRes.activeTrip).not.toBeNull();
+    expect(nextRes.completedTrip).toBeNull();
   });
 });

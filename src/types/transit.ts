@@ -120,11 +120,7 @@ export interface SavedPlace {
 
 export type ThemeMode = 'light' | 'dark' | 'oled';
 export type AccentTheme =
-  | 'transit-green'
-  | 'ocean-blue'
-  | 'royal-purple'
-  | 'sunset-coral'
-  | 'midnight-teal';
+  'transit-green' | 'ocean-blue' | 'royal-purple' | 'sunset-coral' | 'midnight-teal';
 export type AppIconId = 'classic' | 'dark' | 'neon' | 'retro' | 'pride' | 'minimal';
 
 export interface UserSettings {
@@ -152,6 +148,21 @@ export interface GpsSample {
 
 export type TripDetectionSource = 'auto-gps' | 'go';
 
+export interface TripHistoryLeg {
+  lineId: string;
+  lineShortName: string;
+  lineLongName: string;
+  lineColor: string;
+  mode: TransportMode;
+  directionIndex: 0 | 1;
+  directionHeadsign: string;
+  fromStopName: string;
+  toStopName: string;
+  stopsCount: number;
+  distanceMeters: number;
+  durationMin: number;
+}
+
 export interface TripHistoryEntry {
   id: string;
   source: TripDetectionSource;
@@ -174,6 +185,9 @@ export interface TripHistoryEntry {
   confidence: number;
   co2SavedGrams: number;
   gpsTrack: LatLng[];
+  legs?: TripHistoryLeg[];
+  excludeFromPredictions?: boolean;
+  note?: string;
 }
 
 export interface DetectedActiveTrip {

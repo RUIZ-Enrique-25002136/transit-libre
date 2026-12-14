@@ -1,16 +1,11 @@
 import { useState } from 'react';
-import {
-  AlertTriangle,
-  ArrowLeft,
-  ArrowLeftRight,
-  Clock,
-  Navigation,
-  Star
-} from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ArrowLeftRight, Clock, Navigation, Star } from 'lucide-react';
+import { useModalDialog } from '../hooks/useModalNavigation';
 import { getScheduleProvider } from '../services/scheduleProvider';
 import { LiveVehicle, TransitLine } from '../types/transit';
 import { formatClockTime, getContrastTextColor } from '../utils/geo';
 import { triggerHaptic } from '../utils/haptics';
+import { estimateStopDeltaMin } from '../utils/rideTime';
 import { LiveRadarIcon, ModeIcon } from './ModeIcon';
 
 interface LineDetailSheetProps {
@@ -47,6 +42,7 @@ export function LineDetailSheet({
 }: LineDetailSheetProps) {
   const [tab, setTab] = useState<DetailTab>('stops');
   const [dayType, setDayType] = useState<DayType>('today');
+  const dialogRef = useModalDialog<HTMLElement>(onClose);
 
   const provider = getScheduleProvider();
   const dir = line.directions[directionIndex];
@@ -62,11 +58,14 @@ export function LineDetailSheet({
   const nextDeparture = departures[0];
 
   return (
-    <section className="detail-sheet" aria-label={`Détails ligne ${line.shortName}`}>
-      <div
-        className="detail-header"
-        style={{ backgroundColor: line.color, color: textColor }}
-      >
+    <section
+      ref={dialogRef}
+      className="detail-sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Détails ligne ${line.shortName}`}
+    >
+      <div className="detail-header" style={{ backgroundColor: line.color, color: textColor }}>
         <div className="detail-header-top">
           <button
             type="button"
@@ -219,9 +218,7 @@ export function LineDetailSheet({
             {dir.stops.map((stop, idx) => {
               const isSelected = idx === safeStopIndex;
               const isPassed = idx < safeStopIndex;
-              const deltaMin = Math.round(
-                (idx - safeStopIndex) * (line.mode === 'metro' ? 1.5 : 2.0)
-              );
+              const deltaMin = estimateStopDeltaMin(line, directionIndex, safeStopIndex, idx);
               const eta =
                 nextDeparture && idx >= safeStopIndex
                   ? formatClockTime(
@@ -308,9 +305,7 @@ export function LineDetailSheet({
 
             {fullSchedule.map((row) => (
               <div key={row.hour} className="schedule-hour-row">
-                <div className="schedule-hour-label">
-                  {row.hour.toString().padStart(2, '0')}h
-                </div>
+                <div className="schedule-hour-label">{row.hour.toString().padStart(2, '0')}h</div>
                 <div className="schedule-mins">
                   {row.minutes.map((m) => (
                     <span key={`${row.hour}-${m}`} className="schedule-min-pill">
