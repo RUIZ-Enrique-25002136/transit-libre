@@ -28,6 +28,31 @@ export function calculateBearing(a: LatLng, b: LatLng): number {
   return (toDeg(Math.atan2(y, x)) + 360) % 360;
 }
 
+interface PolylineMetrics {
+  segLengths: number[];
+  totalLength: number;
+}
+
+const polylineMetricsCache = new WeakMap<LatLng[], PolylineMetrics>();
+
+function getPolylineMetrics(polyline: LatLng[]): PolylineMetrics {
+  const cached = polylineMetricsCache.get(polyline);
+  if (cached) return cached;
+
+  const segLengths: number[] = [];
+  let totalLength = 0;
+
+  for (let i = 0; i < polyline.length - 1; i++) {
+    const len = haversineDistance(polyline[i], polyline[i + 1]);
+    segLengths.push(len);
+    totalLength += len;
+  }
+
+  const metrics = { segLengths, totalLength };
+  polylineMetricsCache.set(polyline, metrics);
+  return metrics;
+}
+
 export function interpolateAlongPolyline(
   polyline: LatLng[],
   fraction: number
@@ -40,14 +65,7 @@ export function interpolateAlongPolyline(
   }
 
   const clamped = Math.max(0, Math.min(1, fraction));
-  const segLengths: number[] = [];
-  let totalLength = 0;
-
-  for (let i = 0; i < polyline.length - 1; i++) {
-    const len = haversineDistance(polyline[i], polyline[i + 1]);
-    segLengths.push(len);
-    totalLength += len;
-  }
+  const { segLengths, totalLength } = getPolylineMetrics(polyline);
 
   if (totalLength === 0) {
     return { lat: polyline[0].lat, lng: polyline[0].lng, heading: 0 };
@@ -106,7 +124,7 @@ export function getContrastTextColor(hexColor: string): '#FFFFFF' | '#111827' {
   const toLinear = (c: number) =>
     c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
   const lum = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
-  return lum > 0.48 ? '#111827' : '#FFFFFF';
+  return lum > 0.36 ? '#111827' : '#FFFFFF';
 }
 
 export function formatClockTime(date: Date): string {

@@ -141,13 +141,7 @@ export function TransitMap({
     mapRef.current = map;
     tileLayerRef.current = tileLayer;
 
-    // Emit initial viewport once map is sized
-    const initTimer = setTimeout(() => {
-      if (mapRef.current) emitViewport();
-    }, 120);
-
     return () => {
-      clearTimeout(initTimer);
       resizeObserver?.disconnect();
       map.remove();
       mapRef.current = null;
@@ -378,8 +372,18 @@ export function TransitMap({
     const map = mapRef.current;
     if (!map) return;
 
+    const tripLineIds = activeTrip
+      ? new Set(
+          activeTrip.legs
+            .map((leg) => leg.line?.id)
+            .filter((id): id is string => Boolean(id))
+        )
+      : null;
+
     const visibleVehicles = showVehicleMarkers
-      ? selectedLine
+      ? activeTrip
+        ? liveVehicles.filter((v) => tripLineIds?.has(v.lineId))
+        : selectedLine
         ? liveVehicles.filter((v) => v.lineId === selectedLine.id)
         : liveVehicles
       : [];
@@ -411,7 +415,7 @@ export function TransitMap({
         vehicleMarkersRef.current.set(v.id, marker);
       }
     }
-  }, [liveVehicles, showVehicleMarkers, selectedLine]);
+  }, [liveVehicles, showVehicleMarkers, selectedLine, activeTrip]);
 
   return <div ref={containerRef} className="map-container" />;
 }

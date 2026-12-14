@@ -41,6 +41,7 @@ describe('geo utilities', () => {
 
   it('picks WCAG-compliant contrast text colors', () => {
     expect(getContrastTextColor('#FFCD00')).toBe('#111827');
+    expect(getContrastTextColor('#7AD44C')).toBe('#111827');
     expect(getContrastTextColor('#0064B0')).toBe('#FFFFFF');
   });
 

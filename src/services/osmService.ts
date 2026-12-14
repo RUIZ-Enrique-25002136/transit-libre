@@ -432,19 +432,24 @@ export async function fetchOsmTransitInBounds(
     try {
       // Prune expired entries and cap cached zones to 15 to respect localStorage quota
       const entries: Array<{ key: string; ts: number }> = [];
+      const expiredKeys: string[] = [];
+      const nowMs = Date.now();
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
         if (!k || !k.startsWith('transit_osm06_')) continue;
         try {
           const item = JSON.parse(localStorage.getItem(k) || '{}') as { timestamp?: number };
-          if (!item.timestamp || Date.now() - item.timestamp >= CACHE_TTL_MS) {
-            localStorage.removeItem(k);
+          if (!item.timestamp || nowMs - item.timestamp >= CACHE_TTL_MS) {
+            expiredKeys.push(k);
           } else {
             entries.push({ key: k, ts: item.timestamp });
           }
         } catch {
-          localStorage.removeItem(k);
+          expiredKeys.push(k);
         }
+      }
+      for (const expired of expiredKeys) {
+        localStorage.removeItem(expired);
       }
       if (entries.length >= 15) {
         entries.sort((a, b) => a.ts - b.ts);

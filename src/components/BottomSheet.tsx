@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import { RefreshCw, Star } from 'lucide-react';
 import { Departure, SavedPlace, TransitLine } from '../types/transit';
 import { triggerHaptic } from '../utils/haptics';
@@ -23,6 +23,8 @@ interface BottomSheetProps {
   filter: LineFilter;
   onFilterChange: (filter: LineFilter) => void;
   items: NearbyLineItem[];
+  totalCount: number;
+  favoritesCount: number;
   sourceLabel: string;
   isLoadingOsm: boolean;
   onRefreshOsm: () => void;
@@ -44,12 +46,14 @@ const SNAP_TRANSLATE_PCT: Record<SheetSnap, number> = {
   collapsed: 70
 };
 
-export function BottomSheet({
+export const BottomSheet = memo(function BottomSheet({
   snap,
   onSnapChange,
   filter,
   onFilterChange,
   items,
+  totalCount,
+  favoritesCount,
   sourceLabel,
   isLoadingOsm,
   onRefreshOsm,
@@ -167,7 +171,7 @@ export function BottomSheet({
             onFilterChange('all');
           }}
         >
-          À proximité ({items.length})
+          À proximité ({totalCount})
         </button>
         <button
           type="button"
@@ -178,7 +182,7 @@ export function BottomSheet({
           }}
         >
           <Star size={12} fill={filter === 'favorites' ? 'currentColor' : 'none'} />
-          Favoris
+          Favoris{favoritesCount > 0 ? ` (${favoritesCount})` : ''}
         </button>
         <button
           type="button"
@@ -198,7 +202,7 @@ export function BottomSheet({
             onFilterChange('rail');
           }}
         >
-          Métro &amp; Tram
+          Train, Métro &amp; Tram
         </button>
       </div>
 
@@ -256,4 +260,4 @@ export function BottomSheet({
       </div>
     </section>
   );
-}
+});

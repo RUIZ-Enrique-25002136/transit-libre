@@ -116,15 +116,33 @@ export function App() {
     applyAppIconToDocument(settings.appIcon);
   }, [settings]);
 
-  // 1s vehicle tick & 15s departure countdown tick
+  // 1s vehicle tick (paused when markers hidden or tab inactive) & 15s departure countdown tick
   useEffect(() => {
-    const vehTimer = setInterval(() => setVehicleTick(new Date()), 1000);
-    const depTimer = setInterval(() => setNow(new Date()), 15000);
-    return () => {
-      clearInterval(vehTimer);
-      clearInterval(depTimer);
+    const depTimer = setInterval(() => {
+      if (!document.hidden) setNow(new Date());
+    }, 15000);
+
+    const vehTimer = settings.showVehicleMarkers
+      ? setInterval(() => {
+          if (!document.hidden) setVehicleTick(new Date());
+        }, 1000)
+      : null;
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        const current = new Date();
+        setNow(current);
+        if (settings.showVehicleMarkers) setVehicleTick(current);
+      }
     };
-  }, []);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      if (vehTimer) clearInterval(vehTimer);
+      clearInterval(depTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [settings.showVehicleMarkers]);
 
   const applyOsmResultOrFallback = useCallback(
     (
@@ -302,14 +320,14 @@ export function App() {
     [userGps, activeCityId, selectedLineId, activeGoTrip, isPlannerOpen, applyOsmResultOrFallback]
   );
 
-  const handleSwapDirection = (lineId: string) => {
+  const handleSwapDirection = useCallback((lineId: string) => {
     setDirectionMap((prev) => ({
       ...prev,
       [lineId]: prev[lineId] === 1 ? 0 : 1
     }));
-  };
+  }, []);
 
-  const handleToggleFavorite = (lineId: string) => {
+  const handleToggleFavorite = useCallback((lineId: string) => {
     setSettings((prev) => {
       const exists = prev.favoriteLineIds.includes(lineId);
       return {
@@ -319,10 +337,10 @@ export function App() {
           : [...prev.favoriteLineIds, lineId]
       };
     });
-  };
+  }, []);
 
-  const nearbyItems = useMemo(() => {
-    const computed = lines
+  const allNearbyItems = useMemo(() => {
+    return lines
       .map((line) => {
         const dirIdx = directionMap[line.id] ?? 0;
         const dir = line.directions[dirIdx];
@@ -348,9 +366,20 @@ export function App() {
           isFavorite
         };
       })
-      .filter((item): item is NonNullable<typeof item> => item !== null);
+      .filter((item): item is NonNullable<typeof item> => item !== null)
+      .sort((a, b) => {
+        if (a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
+        return a.walkDistanceMeters - b.walkDistanceMeters;
+      });
+  }, [lines, directionMap, mapCenter, now, settings.favoriteLineIds]);
 
-    const filtered = computed.filter((item) => {
+  const favoritesCount = useMemo(
+    () => allNearbyItems.filter((item) => item.isFavorite).length,
+    [allNearbyItems]
+  );
+
+  const nearbyItems = useMemo(() => {
+    return allNearbyItems.filter((item) => {
       if (lineFilter === 'favorites') return item.isFavorite;
       if (lineFilter === 'bus') return item.line.mode === 'bus';
       if (lineFilter === 'rail') {
@@ -358,12 +387,7 @@ export function App() {
       }
       return true;
     });
-
-    return filtered.sort((a, b) => {
-      if (a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
-      return a.walkDistanceMeters - b.walkDistanceMeters;
-    });
-  }, [lines, directionMap, mapCenter, now, settings.favoriteLineIds, lineFilter]);
+  }, [allNearbyItems, lineFilter]);
 
   const selectedLine = useMemo(
     () => lines.find((l) => l.id === selectedLineId) ?? null,
@@ -375,39 +399,42 @@ export function App() {
     : 0;
 
   const liveVehicles = useMemo(
-    () => getLiveVehicles(lines, vehicleTick),
-    [lines, vehicleTick]
+    () => (settings.showVehicleMarkers ? getLiveVehicles(lines, vehicleTick) : []),
+    [lines, vehicleTick, settings.showVehicleMarkers]
   );
 
-  const handleOpenLineDetail = (line: TransitLine) => {
-    const dirIdx = directionMap[line.id] ?? 0;
-    const nearest = findNearestStop(line.directions[dirIdx].stops, mapCenter);
-    setSelectedStopIndex(nearest?.index ?? 0);
-    setSelectedLineId(line.id);
+  const handleOpenLineDetail = useCallback(
+    (line: TransitLine) => {
+      const dirIdx = directionMap[line.id] ?? 0;
+      const nearest = findNearestStop(line.directions[dirIdx].stops, mapCenter);
+      setSelectedStopIndex(nearest?.index ?? 0);
+      setSelectedLineId(line.id);
 
-    const needsFull0 = Boolean(line.directions[0].osmRelationId && !line.directions[0].isFullLoaded);
-    const needsFull1 = Boolean(line.directions[1].osmRelationId && !line.directions[1].isFullLoaded);
-    if (needsFull0 || needsFull1) {
-      Promise.all([
-        needsFull0 && line.directions[0].osmRelationId
-          ? fetchFullOsmRelation(line.directions[0].osmRelationId, line.mode, line.shortName)
-          : Promise.resolve(null),
-        needsFull1 && line.directions[1].osmRelationId
-          ? fetchFullOsmRelation(line.directions[1].osmRelationId, line.mode, line.shortName)
-          : Promise.resolve(null)
-      ]).then(([d0, d1]) => {
-        if (!d0 && !d1) return;
-        setLines((prev) =>
-          prev.map((item) => {
-            if (item.id !== line.id) return item;
-            const updatedDir0 = d0 ?? item.directions[0];
-            const updatedDir1 = d1 ?? item.directions[1];
-            return { ...item, directions: [updatedDir0, updatedDir1] };
-          })
-        );
-      });
-    }
-  };
+      const needsFull0 = Boolean(line.directions[0].osmRelationId && !line.directions[0].isFullLoaded);
+      const needsFull1 = Boolean(line.directions[1].osmRelationId && !line.directions[1].isFullLoaded);
+      if (needsFull0 || needsFull1) {
+        Promise.all([
+          needsFull0 && line.directions[0].osmRelationId
+            ? fetchFullOsmRelation(line.directions[0].osmRelationId, line.mode, line.shortName)
+            : Promise.resolve(null),
+          needsFull1 && line.directions[1].osmRelationId
+            ? fetchFullOsmRelation(line.directions[1].osmRelationId, line.mode, line.shortName)
+            : Promise.resolve(null)
+        ]).then(([d0, d1]) => {
+          if (!d0 && !d1) return;
+          setLines((prev) =>
+            prev.map((item) => {
+              if (item.id !== line.id) return item;
+              const updatedDir0 = d0 ?? item.directions[0];
+              const updatedDir1 = d1 ?? item.directions[1];
+              return { ...item, directions: [updatedDir0, updatedDir1] };
+            })
+          );
+        });
+      }
+    },
+    [directionMap, mapCenter]
+  );
 
   const handleStartGoFromLine = () => {
     if (!selectedLine) return;
@@ -464,15 +491,27 @@ export function App() {
     setActiveGoTrip(trip);
   };
 
-  const handleQuickPlace = (kind: 'home' | 'work') => {
-    const place = kind === 'home' ? settings.home : settings.work;
-    if (place) {
-      setPlannerInitialDest({ name: place.label, coords: { lat: place.lat, lng: place.lng } });
-      setIsPlannerOpen(true);
-    } else {
-      setIsSettingsOpen(true);
-    }
-  };
+  const handleQuickPlace = useCallback(
+    (kind: 'home' | 'work') => {
+      const place = kind === 'home' ? settings.home : settings.work;
+      if (place) {
+        setPlannerInitialDest({ name: place.label, coords: { lat: place.lat, lng: place.lng } });
+        setIsPlannerOpen(true);
+      } else {
+        setIsSettingsOpen(true);
+      }
+    },
+    [settings.home, settings.work]
+  );
+
+  const handleOpenPlanner = useCallback(() => {
+    setPlannerInitialDest(null);
+    setIsPlannerOpen(true);
+  }, []);
+
+  const handleRefreshOsm = useCallback(() => {
+    loadHybridLines(mapCenter, activeCityId);
+  }, [loadHybridLines, mapCenter, activeCityId]);
 
   const activePreset = PRESET_CITIES.find((c) => c.id === activeCityId);
 
@@ -581,17 +620,16 @@ export function App() {
             filter={lineFilter}
             onFilterChange={setLineFilter}
             items={nearbyItems}
+            totalCount={allNearbyItems.length}
+            favoritesCount={favoritesCount}
             sourceLabel={sourceLabel}
             isLoadingOsm={isLoadingOsm}
-            onRefreshOsm={() => loadHybridLines(mapCenter, activeCityId)}
+            onRefreshOsm={handleRefreshOsm}
             walkSpeedMpm={settings.walkSpeedMpm}
             hapticEnabled={settings.hapticFeedback}
             home={settings.home}
             work={settings.work}
-            onOpenPlanner={() => {
-              setPlannerInitialDest(null);
-              setIsPlannerOpen(true);
-            }}
+            onOpenPlanner={handleOpenPlanner}
             onQuickPlace={handleQuickPlace}
             onSelectLine={handleOpenLineDetail}
             onSwapDirection={handleSwapDirection}
