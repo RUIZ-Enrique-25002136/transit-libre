@@ -1,6 +1,7 @@
 import { AlertTriangle, ArrowLeftRight, Clock, Star } from 'lucide-react';
 import { Departure, TransitLine } from '../types/transit';
 import { formatWalkTime, getContrastTextColor } from '../utils/geo';
+import { triggerHaptic } from '../utils/haptics';
 import { LiveRadarIcon, ModeIcon } from './ModeIcon';
 
 interface LineCardProps {
@@ -11,6 +12,7 @@ interface LineCardProps {
   walkSpeedMpm: number;
   departures: Departure[];
   isFavorite: boolean;
+  hapticEnabled: boolean;
   onSelect: () => void;
   onSwapDirection: () => void;
   onToggleFavorite: () => void;
@@ -24,6 +26,7 @@ export function LineCard({
   walkSpeedMpm,
   departures,
   isFavorite,
+  hapticEnabled,
   onSelect,
   onSwapDirection,
   onToggleFavorite
@@ -41,7 +44,10 @@ export function LineCard({
       <button
         type="button"
         className="line-card-overlay-btn"
-        onClick={onSelect}
+        onClick={() => {
+          triggerHaptic('tick', hapticEnabled);
+          onSelect();
+        }}
         aria-label={`Voir les détails de la ligne ${line.shortName} vers ${dir.headsign}`}
       />
 
@@ -52,11 +58,18 @@ export function LineCard({
           <button
             type="button"
             className="line-card-dir-btn"
-            onClick={onSwapDirection}
+            onClick={() => {
+              triggerHaptic('selection', hapticEnabled);
+              onSwapDirection();
+            }}
             title="Changer de direction"
             aria-label={`Changer la direction de la ligne ${line.shortName}`}
           >
-            <ArrowLeftRight size={12} strokeWidth={2.5} />
+            <ArrowLeftRight
+              size={12}
+              strokeWidth={2.5}
+              className={`swap-icon-flip ${directionIndex === 1 ? 'is-flipped' : ''}`}
+            />
             <span className="line-card-dir-text">→ {dir.headsign}</span>
           </button>
         </div>
@@ -96,11 +109,15 @@ export function LineCard({
           <button
             type="button"
             className="line-fav-btn"
-            onClick={onToggleFavorite}
+            onClick={() => {
+              triggerHaptic('selection', hapticEnabled);
+              onToggleFavorite();
+            }}
             aria-label={isFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}
           >
             <Star
               size={16}
+              className={isFavorite ? 'fav-star-pop' : ''}
               fill={isFavorite ? 'currentColor' : 'none'}
               strokeWidth={2.3}
             />

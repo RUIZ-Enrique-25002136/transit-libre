@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bell, BellOff, ChevronRight, Flag, Navigation, X } from 'lucide-react';
+import { Bell, BellOff, BellRing, ChevronRight, Flag, Navigation, X } from 'lucide-react';
 import { TripItinerary } from '../types/transit';
 import { formatClockTime, formatDistance, haversineDistance } from '../utils/geo';
+import { triggerHaptic } from '../utils/haptics';
 
 interface GoNavigationOverlayProps {
   trip: TripItinerary;
+  hapticEnabled: boolean;
   onStopGo: () => void;
 }
 
-export function GoNavigationOverlay({ trip, onStopGo }: GoNavigationOverlayProps) {
+export function GoNavigationOverlay({ trip, hapticEnabled, onStopGo }: GoNavigationOverlayProps) {
   const [legIndex, setLegIndex] = useState(0);
   const [alertsEnabled, setAlertsEnabled] = useState(true);
   const [gpsDistanceMeters, setGpsDistanceMeters] = useState<number | null>(null);
@@ -145,7 +147,10 @@ export function GoNavigationOverlay({ trip, onStopGo }: GoNavigationOverlayProps
               gap: 8
             }}
           >
-            <span>🔔 {alertBannerText}</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <BellRing size={14} style={{ flexShrink: 0 }} />
+              {alertBannerText}
+            </span>
             <button
               type="button"
               onClick={() => setAlertBannerText(null)}
@@ -177,7 +182,10 @@ export function GoNavigationOverlay({ trip, onStopGo }: GoNavigationOverlayProps
           <button
             type="button"
             className={`filter-pill ${alertsEnabled ? 'is-active' : ''}`}
-            onClick={handleToggleAlerts}
+            onClick={() => {
+              triggerHaptic('selection', hapticEnabled);
+              handleToggleAlerts();
+            }}
           >
             {alertsEnabled ? <Bell size={13} /> : <BellOff size={13} />}
             {alertsEnabled ? 'Alerte descente activée' : 'Alerte coupée'}
@@ -187,7 +195,10 @@ export function GoNavigationOverlay({ trip, onStopGo }: GoNavigationOverlayProps
             <button
               type="button"
               className="filter-pill"
-              onClick={() => triggerDescentAlert(currentLeg.toName)}
+              onClick={() => {
+                triggerHaptic('tick', hapticEnabled);
+                triggerDescentAlert(currentLeg.toName);
+              }}
             >
               Tester l’alerte
             </button>
@@ -197,6 +208,7 @@ export function GoNavigationOverlay({ trip, onStopGo }: GoNavigationOverlayProps
             type="button"
             className="filter-pill"
             onClick={() => {
+              triggerHaptic('tick', hapticEnabled);
               setAlertBannerText(null);
               if (!isLastLeg) setLegIndex((i) => i + 1);
               else onStopGo();

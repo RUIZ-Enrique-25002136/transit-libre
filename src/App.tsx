@@ -24,6 +24,7 @@ import {
   UserSettings
 } from './types/transit';
 import { findNearestStop, haversineDistance } from './utils/geo';
+import { triggerHaptic } from './utils/haptics';
 
 const SETTINGS_STORAGE_KEY = 'transit_libre_settings_v1';
 
@@ -34,6 +35,7 @@ const DEFAULT_SETTINGS: UserSettings = {
   walkSpeedMpm: 80,
   searchRadiusMeters: 1000,
   showVehicleMarkers: true,
+  hapticFeedback: true,
   home: null,
   work: null,
   favoriteLineIds: []
@@ -509,7 +511,10 @@ export function App() {
             <button
               type="button"
               className="city-pill-btn"
-              onClick={() => setIsSettingsOpen(true)}
+              onClick={() => {
+                triggerHaptic('tick', settings.hapticFeedback);
+                setIsSettingsOpen(true);
+              }}
             >
               <span className="city-pill-dot" />
               <span>
@@ -522,7 +527,10 @@ export function App() {
             <button
               type="button"
               className="map-circle-btn"
-              onClick={() => setIsSettingsOpen(true)}
+              onClick={() => {
+                triggerHaptic('tick', settings.hapticFeedback);
+                setIsSettingsOpen(true);
+              }}
               aria-label="Paramètres"
             >
               <Settings size={20} />
@@ -554,6 +562,7 @@ export function App() {
                   : '90%'
             }}
             onClick={() => {
+              triggerHaptic('tick', settings.hapticFeedback);
               const target = userGps ?? activePreset?.center ?? PRESET_CITIES[0].center;
               setMapCenter(target);
               setIsExploringMovedMap(false);
@@ -576,6 +585,7 @@ export function App() {
             isLoadingOsm={isLoadingOsm}
             onRefreshOsm={() => loadHybridLines(mapCenter, activeCityId)}
             walkSpeedMpm={settings.walkSpeedMpm}
+            hapticEnabled={settings.hapticFeedback}
             home={settings.home}
             work={settings.work}
             onOpenPlanner={() => {
@@ -596,6 +606,7 @@ export function App() {
             selectedStopIndex={selectedStopIndex}
             now={now}
             isFavorite={settings.favoriteLineIds.includes(selectedLine.id)}
+            hapticEnabled={settings.hapticFeedback}
             liveVehicles={liveVehicles}
             onClose={() => setSelectedLineId(null)}
             onSwapDirection={() => handleSwapDirection(selectedLine.id)}
@@ -609,6 +620,7 @@ export function App() {
           <GoNavigationOverlay
             key={activeGoTrip.id}
             trip={activeGoTrip}
+            hapticEnabled={settings.hapticFeedback}
             onStopGo={() => {
               setActiveGoTrip(null);
               setPreviewTrip(null);

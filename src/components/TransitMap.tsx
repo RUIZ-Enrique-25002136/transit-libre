@@ -298,22 +298,26 @@ export function TransitMap({
         const startPt = allPoints[0];
         const endPt = allPoints[allPoints.length - 1];
 
-        L.circleMarker(startPt, {
-          radius: 7,
-          color: '#ffffff',
-          weight: 3,
-          fillColor: '#22c55e',
-          fillOpacity: 1
+        L.marker(startPt, {
+          icon: L.divIcon({
+            className: '',
+            html: '<div class="trip-pin-start"></div>',
+            iconSize: [16, 16],
+            iconAnchor: [8, 8]
+          }),
+          zIndexOffset: 750
         })
           .bindTooltip('Départ', { direction: 'top' })
           .addTo(stopsLayer);
 
-        L.circleMarker(endPt, {
-          radius: 8,
-          color: '#ffffff',
-          weight: 3,
-          fillColor: '#ef4444',
-          fillOpacity: 1
+        L.marker(endPt, {
+          icon: L.divIcon({
+            className: '',
+            html: '<div class="trip-pin-end"></div>',
+            iconSize: [18, 18],
+            iconAnchor: [9, 9]
+          }),
+          zIndexOffset: 760
         })
           .bindTooltip('Arrivée', { direction: 'top' })
           .addTo(stopsLayer);

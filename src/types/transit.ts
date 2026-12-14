@@ -134,6 +134,7 @@ export interface UserSettings {
   walkSpeedMpm: number;
   searchRadiusMeters: number;
   showVehicleMarkers: boolean;
+  hapticFeedback: boolean;
   home: SavedPlace | null;
   work: SavedPlace | null;
   favoriteLineIds: string[];

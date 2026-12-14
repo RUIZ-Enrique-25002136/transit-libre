@@ -22,6 +22,7 @@ import {
   UserSettings
 } from '../types/transit';
 import { formatClockTime, formatDistance, getContrastTextColor } from '../utils/geo';
+import { triggerHaptic } from '../utils/haptics';
 import { ModeIcon } from './ModeIcon';
 
 interface TripPlannerModalProps {
@@ -150,9 +151,20 @@ export function TripPlannerModal({
     setDestCoords(prevOriginCoords);
   };
 
-  const quickStops = lines
-    .flatMap((l) => l.directions[0].stops.slice(0, 2).map((s) => ({ line: l, stop: s })))
-    .slice(0, 5);
+  const quickStops = (() => {
+    const seen = new Set<string>();
+    const result: Array<{ line: TransitLine; stop: { id: string; name: string; lat: number; lng: number } }> = [];
+    for (const l of lines) {
+      for (const s of l.directions[0].stops.slice(0, 2)) {
+        const key = s.name.trim().toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        result.push({ line: l, stop: s });
+        if (result.length >= 5) return result;
+      }
+    }
+    return result;
+  })();
 
   // Split-screen results sheet (top 38% shows live map with drawn route!)
   if (destCoords) {
@@ -252,7 +264,7 @@ export function TripPlannerModal({
                 fontSize: 14
               }}
             >
-              <Loader2 size={18} className="radar-pulse" />
+              <Loader2 size={18} className="icon-spin" />
               Calcul des meilleurs trajets et alternatives...
             </div>
           ) : (
@@ -277,6 +289,7 @@ export function TripPlannerModal({
                     className={`itinerary-card ${isSelected ? 'is-selected' : ''}`}
                     style={{ textAlign: 'left', width: '100%', color: 'inherit' }}
                     onClick={() => {
+                      triggerHaptic('selection', settings.hapticFeedback);
                       setSelectedTripId(trip.id);
                       onPreviewTrip(trip);
                     }}
@@ -369,19 +382,25 @@ export function TripPlannerModal({
                           <div key={i} className="trip-step-row">
                             <div style={{ flex: 1 }}>
                               {leg.type === 'walk' ? (
-                                <>
-                                  🚶 Marchez jusqu’à <strong>{leg.toName}</strong>{' '}
-                                  <span style={{ color: 'var(--text-secondary)' }}>
-                                    ({formatDistance(leg.distanceMeters)})
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                                  <Footprints size={14} style={{ color: 'var(--text-secondary)', flexShrink: 0 }} />
+                                  <span>
+                                    Marchez jusqu’à <strong>{leg.toName}</strong>{' '}
+                                    <span style={{ color: 'var(--text-secondary)' }}>
+                                      ({formatDistance(leg.distanceMeters)})
+                                    </span>
                                   </span>
-                                </>
+                                </span>
                               ) : leg.type === 'bike' ? (
-                                <>
-                                  🚲 Roulez à vélo jusqu’à <strong>{leg.toName}</strong>{' '}
-                                  <span style={{ color: 'var(--text-secondary)' }}>
-                                    ({formatDistance(leg.distanceMeters)})
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                                  <Bike size={14} style={{ color: '#0ea5e9', flexShrink: 0 }} />
+                                  <span>
+                                    Roulez à vélo jusqu’à <strong>{leg.toName}</strong>{' '}
+                                    <span style={{ color: 'var(--text-secondary)' }}>
+                                      ({formatDistance(leg.distanceMeters)})
+                                    </span>
                                   </span>
-                                </>
+                                </span>
                               ) : (
                                 <>
                                   <strong
@@ -402,7 +421,7 @@ export function TripPlannerModal({
                                     }}
                                   >
                                     Départ {leg.departureTime ? formatClockTime(leg.departureTime) : '--:--'} •{' '}
-                                    {leg.stopsCount} arrêts • Descente{' '}
+                                    {leg.stopsCount ?? 1} arrêt{(leg.stopsCount ?? 1) > 1 ? 's' : ''} • Descente{' '}
                                     {leg.arrivalTime ? formatClockTime(leg.arrivalTime) : '--:--'}
                                   </div>
                                 </>
@@ -442,12 +461,14 @@ export function TripPlannerModal({
                             className="go-pill-btn"
                             onClick={(e) => {
                               e.stopPropagation();
+                              triggerHaptic('success', settings.hapticFeedback);
                               onStartGo(trip);
                             }}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' || e.key === ' ') {
                                 e.preventDefault();
                                 e.stopPropagation();
+                                triggerHaptic('success', settings.hapticFeedback);
                                 onStartGo(trip);
                               }
                             }}

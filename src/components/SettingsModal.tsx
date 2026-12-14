@@ -8,7 +8,6 @@ import {
   Home,
   MapPin,
   RefreshCw,
-  Sparkles,
   X
 } from 'lucide-react';
 import { PRESET_CITIES } from '../data/presets';
@@ -24,6 +23,7 @@ import {
   UserSettings
 } from '../types/transit';
 import { APP_ICON_CONFIGS } from '../utils/appIcon';
+import { triggerHaptic } from '../utils/haptics';
 
 interface SettingsModalProps {
   settings: UserSettings;
@@ -101,7 +101,10 @@ export function SettingsModal({
         <button
           type="button"
           className="modal-close-btn"
-          onClick={onClose}
+          onClick={() => {
+            triggerHaptic('tick', settings.hapticFeedback);
+            onClose();
+          }}
           aria-label="Fermer"
         >
           <X size={18} />
@@ -109,23 +112,11 @@ export function SettingsModal({
       </header>
 
       <div className="modal-scroll">
-        <div className="free-banner">
-          <Sparkles size={24} style={{ flexShrink: 0 }} />
-          <div>
-            <div style={{ fontSize: 14, fontWeight: 900 }}>
-              100 % Gratuit — Sans abonnement
-            </div>
-            <div style={{ fontSize: 12, opacity: 0.92 }}>
-              Toutes les lignes, horaires complets, thèmes et icônes sont débloqués.
-            </div>
-          </div>
-        </div>
-
         <div className="settings-group-title">Thème &amp; Apparence</div>
         <div className="settings-group">
           <div className="settings-row">
             <span style={{ fontSize: 14, fontWeight: 700 }}>Mode d’affichage</span>
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div className="segmented-control" role="group" aria-label="Mode d’affichage">
               {(
                 [
                   ['light', 'Clair'],
@@ -136,8 +127,11 @@ export function SettingsModal({
                 <button
                   key={id}
                   type="button"
-                  className={`filter-pill ${settings.themeMode === id ? 'is-active' : ''}`}
-                  onClick={() => onUpdateSettings({ themeMode: id })}
+                  className={`segmented-btn ${settings.themeMode === id ? 'is-active' : ''}`}
+                  onClick={() => {
+                    triggerHaptic('selection', settings.hapticFeedback);
+                    onUpdateSettings({ themeMode: id });
+                  }}
                 >
                   {label}
                 </button>
@@ -156,7 +150,10 @@ export function SettingsModal({
                     type="button"
                     title={opt.label}
                     aria-label={opt.label}
-                    onClick={() => onUpdateSettings({ accentTheme: opt.id })}
+                    onClick={() => {
+                      triggerHaptic('selection', settings.hapticFeedback);
+                      onUpdateSettings({ accentTheme: opt.id });
+                    }}
                     style={{
                       width: 34,
                       height: 34,
@@ -331,11 +328,11 @@ export function SettingsModal({
           </div>
         </div>
 
-        <div className="settings-group-title">Déplacements</div>
+        <div className="settings-group-title">Déplacements &amp; Confort</div>
         <div className="settings-group">
           <div className="settings-row">
             <span style={{ fontSize: 14, fontWeight: 700 }}>Vitesse de marche</span>
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div className="segmented-control" role="group" aria-label="Vitesse de marche">
               {(
                 [
                   [65, 'Lente'],
@@ -346,8 +343,11 @@ export function SettingsModal({
                 <button
                   key={speed}
                   type="button"
-                  className={`filter-pill ${settings.walkSpeedMpm === speed ? 'is-active' : ''}`}
-                  onClick={() => onUpdateSettings({ walkSpeedMpm: speed })}
+                  className={`segmented-btn ${settings.walkSpeedMpm === speed ? 'is-active' : ''}`}
+                  onClick={() => {
+                    triggerHaptic('selection', settings.hapticFeedback);
+                    onUpdateSettings({ walkSpeedMpm: speed });
+                  }}
                 >
                   {label}
                 </button>
@@ -357,13 +357,16 @@ export function SettingsModal({
 
           <div className="settings-row">
             <span style={{ fontSize: 14, fontWeight: 700 }}>Rayon de recherche</span>
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div className="segmented-control" role="group" aria-label="Rayon de recherche">
               {[500, 1000, 1800].map((r) => (
                 <button
                   key={r}
                   type="button"
-                  className={`filter-pill ${settings.searchRadiusMeters === r ? 'is-active' : ''}`}
-                  onClick={() => onUpdateSettings({ searchRadiusMeters: r })}
+                  className={`segmented-btn ${settings.searchRadiusMeters === r ? 'is-active' : ''}`}
+                  onClick={() => {
+                    triggerHaptic('selection', settings.hapticFeedback);
+                    onUpdateSettings({ searchRadiusMeters: r });
+                  }}
                 >
                   {r >= 1000 ? `${(r / 1000).toFixed(1).replace('.0', '')} km` : `${r} m`}
                 </button>
@@ -375,12 +378,39 @@ export function SettingsModal({
             <span style={{ fontSize: 14, fontWeight: 700 }}>Bus animés sur la carte</span>
             <button
               type="button"
-              className={`filter-pill ${settings.showVehicleMarkers ? 'is-active' : ''}`}
-              onClick={() =>
-                onUpdateSettings({ showVehicleMarkers: !settings.showVehicleMarkers })
-              }
+              role="switch"
+              aria-checked={settings.showVehicleMarkers}
+              aria-label="Bus animés sur la carte"
+              className={`native-switch ${settings.showVehicleMarkers ? 'is-on' : ''}`}
+              onClick={() => {
+                triggerHaptic('tick', settings.hapticFeedback);
+                onUpdateSettings({ showVehicleMarkers: !settings.showVehicleMarkers });
+              }}
             >
-              {settings.showVehicleMarkers ? 'Activés' : 'Masqués'}
+              <span className="native-switch-thumb" />
+            </button>
+          </div>
+
+          <div className="settings-row">
+            <div>
+              <div style={{ fontSize: 14, fontWeight: 700 }}>Vibrations tactiles (petit tic)</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                Léger retour haptique lors de l’appui sur les boutons
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.hapticFeedback}
+              aria-label="Vibrations tactiles"
+              className={`native-switch ${settings.hapticFeedback ? 'is-on' : ''}`}
+              onClick={() => {
+                const next = !settings.hapticFeedback;
+                if (next) triggerHaptic('tick', true);
+                onUpdateSettings({ hapticFeedback: next });
+              }}
+            >
+              <span className="native-switch-thumb" />
             </button>
           </div>
         </div>
@@ -491,6 +521,17 @@ export function SettingsModal({
             ))}
           </div>
         )}
+
+        <div
+          style={{
+            textAlign: 'center',
+            fontSize: 11.5,
+            color: 'var(--text-secondary)',
+            padding: '8px 0 18px'
+          }}
+        >
+          Transit Libre • Gratuit &amp; Open-Source (MIT)
+        </div>
       </div>
     </div>
   );

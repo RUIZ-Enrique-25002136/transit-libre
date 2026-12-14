@@ -6,7 +6,7 @@ import {
   TripLeg,
   UserSettings
 } from '../types/transit';
-import { haversineDistance } from '../utils/geo';
+import { computePolylineDistanceMeters, haversineDistance } from '../utils/geo';
 import { fetchFullOsmRelation, fetchOsmTransitLines, fetchOsrmRoute } from './osmService';
 import { getUpcomingDepartures } from './scheduleEngine';
 
@@ -54,10 +54,31 @@ function findNearbyStopCandidates(
   return candidates.sort((a, b) => a.walkMeters - b.walkMeters);
 }
 
-function estimateRideMin(line: TransitLine, stopsCount: number): number {
-  const perStop =
-    line.mode === 'metro' ? 1.5 : line.mode === 'tram' ? 1.8 : line.mode === 'rail' ? 2.4 : 2.0;
-  return Math.max(2, Math.round(stopsCount * perStop));
+export function estimateRideMin(
+  line: TransitLine,
+  stopsCount: number,
+  directSegmentMeters: number,
+  polyline: LatLng[]
+): number {
+  const polyMeters = computePolylineDistanceMeters(polyline);
+  const routeMeters = Math.max(directSegmentMeters * 1.22, polyMeters);
+  const safeStops = Math.max(1, stopsCount);
+  const avgStopSpacing = routeMeters / safeStops;
+
+  let speedKmh = 17;
+  if (line.mode === 'metro') speedKmh = 30;
+  else if (line.mode === 'tram') speedKmh = 20;
+  else if (line.mode === 'rail') speedKmh = 60;
+  else if (routeMeters > 6000 || avgStopSpacing > 1800) {
+    speedKmh = routeMeters > 12000 ? 46 : 38;
+  }
+
+  const dwellMin = safeStops * 0.55;
+  const distanceBasedMin = Math.round((routeMeters / 1000 / speedKmh) * 60 + dwellMin + 1);
+  const stopsBasedMin = Math.round(
+    safeStops * (line.mode === 'metro' ? 1.5 : line.mode === 'tram' ? 1.8 : 1.7)
+  );
+  return Math.max(2, distanceBasedMin, stopsBasedMin);
 }
 
 function sliceDirectionPolyline(dir: LineDirection, fromIdx: number, toIdx: number): LatLng[] {
@@ -186,7 +207,14 @@ export async function planTripsAsync(
     if (deps.length === 0) continue;
 
     const chosenDep = deps[0];
-    const rideMin = estimateRideMin(start.line, bestDestIdx - start.stopIndex);
+    const segmentPolyline = sliceDirectionPolyline(dir, start.stopIndex, bestDestIdx);
+    const directSegmentMeters = haversineDistance(start, dir.stops[bestDestIdx]);
+    const rideMin = estimateRideMin(
+      start.line,
+      bestDestIdx - start.stopIndex,
+      directSegmentMeters,
+      segmentPolyline
+    );
     const alightTime = new Date(chosenDep.estimatedTime.getTime() + rideMin * 60000);
     const walk2Min = Math.max(1, Math.round(bestDestWalk / walkSpeed));
     const finalArrival = new Date(alightTime.getTime() + walk2Min * 60000);
@@ -212,10 +240,10 @@ export async function planTripsAsync(
     legs.push({
       type: 'transit',
       durationMin: rideMin,
-      distanceMeters: Math.round(haversineDistance(start, dir.stops[bestDestIdx])),
+      distanceMeters: Math.round(directSegmentMeters),
       fromName: start.stopName,
       toName: dir.stops[bestDestIdx].name,
-      polyline: sliceDirectionPolyline(dir, start.stopIndex, bestDestIdx),
+      polyline: segmentPolyline,
       line: start.line,
       directionIndex: start.directionIndex,
       stopsCount: bestDestIdx - start.stopIndex,
@@ -284,7 +312,14 @@ export async function planTripsAsync(
       );
       if (deps1.length === 0) continue;
 
-      const ride1Min = estimateRideMin(leg1Start.line, bestTransfer.i1 - leg1Start.stopIndex);
+      const poly1 = sliceDirectionPolyline(dir1, leg1Start.stopIndex, bestTransfer.i1);
+      const dist1 = haversineDistance(leg1Start, dir1.stops[bestTransfer.i1]);
+      const ride1Min = estimateRideMin(
+        leg1Start.line,
+        bestTransfer.i1 - leg1Start.stopIndex,
+        dist1,
+        poly1
+      );
       const arrTransfer = new Date(deps1[0].estimatedTime.getTime() + ride1Min * 60000);
       const transferWalkMin = Math.max(2, Math.round(bestTransfer.transferDist / walkSpeed) + 1);
       const readyAtStop2 = new Date(arrTransfer.getTime() + transferWalkMin * 60000);
@@ -298,7 +333,14 @@ export async function planTripsAsync(
       );
       if (deps2.length === 0) continue;
 
-      const ride2Min = estimateRideMin(leg2End.line, leg2End.stopIndex - bestTransfer.i2);
+      const poly2 = sliceDirectionPolyline(dir2, bestTransfer.i2, leg2End.stopIndex);
+      const dist2 = haversineDistance(dir2.stops[bestTransfer.i2], leg2End);
+      const ride2Min = estimateRideMin(
+        leg2End.line,
+        leg2End.stopIndex - bestTransfer.i2,
+        dist2,
+        poly2
+      );
       const alight2 = new Date(deps2[0].estimatedTime.getTime() + ride2Min * 60000);
       const walk3Min = Math.max(1, Math.round(leg2End.walkMeters / walkSpeed));
       const finalArrival = new Date(alight2.getTime() + walk3Min * 60000);
@@ -324,10 +366,10 @@ export async function planTripsAsync(
       legs.push({
         type: 'transit',
         durationMin: ride1Min,
-        distanceMeters: Math.round(haversineDistance(leg1Start, dir1.stops[bestTransfer.i1])),
+        distanceMeters: Math.round(dist1),
         fromName: leg1Start.stopName,
         toName: dir1.stops[bestTransfer.i1].name,
-        polyline: sliceDirectionPolyline(dir1, leg1Start.stopIndex, bestTransfer.i1),
+        polyline: poly1,
         line: leg1Start.line,
         directionIndex: leg1Start.directionIndex,
         stopsCount: bestTransfer.i1 - leg1Start.stopIndex,
@@ -349,10 +391,10 @@ export async function planTripsAsync(
       legs.push({
         type: 'transit',
         durationMin: ride2Min,
-        distanceMeters: Math.round(haversineDistance(dir2.stops[bestTransfer.i2], leg2End)),
+        distanceMeters: Math.round(dist2),
         fromName: dir2.stops[bestTransfer.i2].name,
         toName: leg2End.stopName,
-        polyline: sliceDirectionPolyline(dir2, bestTransfer.i2, leg2End.stopIndex),
+        polyline: poly2,
         line: leg2End.line,
         directionIndex: leg2End.directionIndex,
         stopsCount: leg2End.stopIndex - bestTransfer.i2,
@@ -405,9 +447,11 @@ export async function planTripsAsync(
   if (uniqueTransit.length === 0 && directMeters > 700) {
     const driveRoute = await fetchOsrmRoute(origin, dest, 'driving');
     const busDist = driveRoute?.distanceMeters ?? Math.round(directMeters * 1.25);
+    const estStops = Math.max(2, Math.round(busDist / 900));
+    const dwellMin = Math.round(estStops * 0.55);
     const busRideMin = driveRoute
-      ? Math.max(4, Math.round(driveRoute.durationMin * 1.35))
-      : Math.max(5, Math.round((busDist / 1000) * 3.2));
+      ? Math.max(5, Math.round(driveRoute.durationMin * 1.45) + dwellMin)
+      : Math.max(5, Math.round((busDist / 1000 / 28) * 60) + dwellMin);
     const waitMin = 4;
     const totalMin = waitMin + busRideMin;
     const depTime = new Date(targetTime.getTime() + waitMin * 60000);

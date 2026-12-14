@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { RefreshCw, Star } from 'lucide-react';
 import { Departure, SavedPlace, TransitLine } from '../types/transit';
+import { triggerHaptic } from '../utils/haptics';
 import { LineCard } from './LineCard';
 import { SearchBar } from './SearchBar';
 
@@ -26,6 +27,7 @@ interface BottomSheetProps {
   isLoadingOsm: boolean;
   onRefreshOsm: () => void;
   walkSpeedMpm: number;
+  hapticEnabled: boolean;
   home: SavedPlace | null;
   work: SavedPlace | null;
   onOpenPlanner: () => void;
@@ -35,10 +37,11 @@ interface BottomSheetProps {
   onToggleFavorite: (lineId: string) => void;
 }
 
-const SNAP_PERCENT: Record<SheetSnap, number> = {
-  collapsed: 27,
-  half: 57,
-  expanded: 88
+// BottomSheet has height: 90%; translateY(0%) = expanded (90%), 36% = half (~57%), 70% = collapsed (~27%)
+const SNAP_TRANSLATE_PCT: Record<SheetSnap, number> = {
+  expanded: 0,
+  half: 36,
+  collapsed: 70
 };
 
 export function BottomSheet({
@@ -51,6 +54,7 @@ export function BottomSheet({
   isLoadingOsm,
   onRefreshOsm,
   walkSpeedMpm,
+  hapticEnabled,
   home,
   work,
   onOpenPlanner,
@@ -59,42 +63,76 @@ export function BottomSheet({
   onSwapDirection,
   onToggleFavorite
 }: BottomSheetProps) {
-  const [dragHeightPct, setDragHeightPct] = useState<number | null>(null);
-  const dragStartRef = useRef<{ y: number; startPct: number } | null>(null);
+  const [dragTranslatePct, setDragTranslatePct] = useState<number | null>(null);
+  const dragStartRef = useRef<{
+    y: number;
+    time: number;
+    lastY: number;
+    lastTime: number;
+    vy: number;
+    startPct: number;
+  } | null>(null);
 
-  const activeHeightPct = dragHeightPct ?? SNAP_PERCENT[snap];
+  const activeTranslatePct = dragTranslatePct ?? SNAP_TRANSLATE_PCT[snap];
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    const now = performance.now();
     dragStartRef.current = {
       y: e.clientY,
-      startPct: SNAP_PERCENT[snap]
+      time: now,
+      lastY: e.clientY,
+      lastTime: now,
+      vy: 0,
+      startPct: SNAP_TRANSLATE_PCT[snap]
     };
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragStartRef.current) return;
-    const dy = dragStartRef.current.y - e.clientY;
-    const deltaPct = (dy / window.innerHeight) * 100;
-    const next = Math.max(22, Math.min(90, dragStartRef.current.startPct + deltaPct));
-    setDragHeightPct(next);
+    const now = performance.now();
+    const dt = Math.max(1, now - dragStartRef.current.lastTime);
+    dragStartRef.current.vy = (e.clientY - dragStartRef.current.lastY) / dt;
+    dragStartRef.current.lastY = e.clientY;
+    dragStartRef.current.lastTime = now;
+
+    const dy = e.clientY - dragStartRef.current.y;
+    const sheetPx = window.innerHeight * 0.9 || 720;
+    const deltaPct = (dy / sheetPx) * 100;
+    const next = Math.max(0, Math.min(76, dragStartRef.current.startPct + deltaPct));
+    setDragTranslatePct(next);
   };
 
   const handlePointerUp = () => {
     if (!dragStartRef.current) return;
-    const finalPct = dragHeightPct ?? SNAP_PERCENT[snap];
+    const vy = dragStartRef.current.vy;
+    const finalPct = dragTranslatePct ?? SNAP_TRANSLATE_PCT[snap];
     dragStartRef.current = null;
-    setDragHeightPct(null);
+    setDragTranslatePct(null);
 
-    if (finalPct < 40) onSnapChange('collapsed');
-    else if (finalPct < 72) onSnapChange('half');
-    else onSnapChange('expanded');
+    let nextSnap: SheetSnap;
+    if (vy < -0.45) {
+      nextSnap = snap === 'collapsed' ? 'half' : 'expanded';
+    } else if (vy > 0.45) {
+      nextSnap = snap === 'expanded' ? 'half' : 'collapsed';
+    } else if (finalPct < 18) {
+      nextSnap = 'expanded';
+    } else if (finalPct < 53) {
+      nextSnap = 'half';
+    } else {
+      nextSnap = 'collapsed';
+    }
+
+    if (nextSnap !== snap) {
+      triggerHaptic('tick', hapticEnabled);
+    }
+    onSnapChange(nextSnap);
   };
 
   return (
     <section
-      className={`bottom-sheet ${dragHeightPct === null ? 'is-animating' : ''}`}
-      style={{ height: `${activeHeightPct}%` }}
+      className={`bottom-sheet ${dragTranslatePct === null ? 'is-animating' : ''}`}
+      style={{ transform: `translateY(${activeTranslatePct}%)` }}
       aria-label="Lignes à proximité"
     >
       <div
@@ -110,22 +148,34 @@ export function BottomSheet({
       <SearchBar
         home={home}
         work={work}
-        onOpenPlanner={onOpenPlanner}
-        onQuickPlace={onQuickPlace}
+        onOpenPlanner={() => {
+          triggerHaptic('tick', hapticEnabled);
+          onOpenPlanner();
+        }}
+        onQuickPlace={(kind) => {
+          triggerHaptic('tick', hapticEnabled);
+          onQuickPlace(kind);
+        }}
       />
 
       <div className="sheet-filters">
         <button
           type="button"
           className={`filter-pill ${filter === 'all' ? 'is-active' : ''}`}
-          onClick={() => onFilterChange('all')}
+          onClick={() => {
+            triggerHaptic('selection', hapticEnabled);
+            onFilterChange('all');
+          }}
         >
           À proximité ({items.length})
         </button>
         <button
           type="button"
           className={`filter-pill ${filter === 'favorites' ? 'is-active' : ''}`}
-          onClick={() => onFilterChange('favorites')}
+          onClick={() => {
+            triggerHaptic('selection', hapticEnabled);
+            onFilterChange('favorites');
+          }}
         >
           <Star size={12} fill={filter === 'favorites' ? 'currentColor' : 'none'} />
           Favoris
@@ -133,24 +183,33 @@ export function BottomSheet({
         <button
           type="button"
           className={`filter-pill ${filter === 'bus' ? 'is-active' : ''}`}
-          onClick={() => onFilterChange('bus')}
+          onClick={() => {
+            triggerHaptic('selection', hapticEnabled);
+            onFilterChange('bus');
+          }}
         >
           Bus
         </button>
         <button
           type="button"
           className={`filter-pill ${filter === 'rail' ? 'is-active' : ''}`}
-          onClick={() => onFilterChange('rail')}
+          onClick={() => {
+            triggerHaptic('selection', hapticEnabled);
+            onFilterChange('rail');
+          }}
         >
           Métro &amp; Tram
         </button>
       </div>
 
       <div className="sheet-status-row">
-        <span>{sourceLabel} • Toutes les lignes débloquées</span>
+        <span>{sourceLabel}</span>
         <button
           type="button"
-          onClick={onRefreshOsm}
+          onClick={() => {
+            triggerHaptic('tick', hapticEnabled);
+            onRefreshOsm();
+          }}
           style={{
             border: 'none',
             background: 'transparent',
@@ -163,7 +222,7 @@ export function BottomSheet({
             cursor: 'pointer'
           }}
         >
-          <RefreshCw size={12} className={isLoadingOsm ? 'radar-pulse' : ''} />
+          <RefreshCw size={12} className={isLoadingOsm ? 'icon-spin' : ''} />
           {isLoadingOsm ? 'Actualisation...' : 'Actualiser'}
         </button>
       </div>
@@ -173,7 +232,7 @@ export function BottomSheet({
           <div style={{ padding: '28px 20px', textAlign: 'center', color: 'var(--text-secondary)' }}>
             <div style={{ fontWeight: 700, marginBottom: 6 }}>Aucune ligne dans ce filtre</div>
             <div style={{ fontSize: 13 }}>
-              Déplacez la carte ou changez de filtre pour voir toutes les lignes gratuites autour de vous.
+              Déplacez la carte ou changez de filtre pour voir toutes les lignes autour de vous.
             </div>
           </div>
         ) : (
@@ -187,6 +246,7 @@ export function BottomSheet({
               walkSpeedMpm={walkSpeedMpm}
               departures={item.departures}
               isFavorite={item.isFavorite}
+              hapticEnabled={hapticEnabled}
               onSelect={() => onSelectLine(item.line)}
               onSwapDirection={() => onSwapDirection(item.line.id)}
               onToggleFavorite={() => onToggleFavorite(item.line.id)}

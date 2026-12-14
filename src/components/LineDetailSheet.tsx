@@ -10,6 +10,7 @@ import {
 import { getScheduleProvider } from '../services/scheduleProvider';
 import { LiveVehicle, TransitLine } from '../types/transit';
 import { formatClockTime, getContrastTextColor } from '../utils/geo';
+import { triggerHaptic } from '../utils/haptics';
 import { LiveRadarIcon, ModeIcon } from './ModeIcon';
 
 interface LineDetailSheetProps {
@@ -18,6 +19,7 @@ interface LineDetailSheetProps {
   selectedStopIndex: number;
   now: Date;
   isFavorite: boolean;
+  hapticEnabled: boolean;
   liveVehicles: LiveVehicle[];
   onClose: () => void;
   onSwapDirection: () => void;
@@ -35,6 +37,7 @@ export function LineDetailSheet({
   selectedStopIndex,
   now,
   isFavorite,
+  hapticEnabled,
   liveVehicles,
   onClose,
   onSwapDirection,
@@ -68,7 +71,10 @@ export function LineDetailSheet({
           <button
             type="button"
             className="detail-back-btn"
-            onClick={onClose}
+            onClick={() => {
+              triggerHaptic('tick', hapticEnabled);
+              onClose();
+            }}
             aria-label="Retour"
           >
             <ArrowLeft size={18} />
@@ -94,22 +100,35 @@ export function LineDetailSheet({
           <button
             type="button"
             className="detail-back-btn"
-            onClick={onToggleFavorite}
+            onClick={() => {
+              triggerHaptic('selection', hapticEnabled);
+              onToggleFavorite();
+            }}
             aria-label="Favori"
           >
-            <Star size={18} fill={isFavorite ? 'currentColor' : 'none'} />
+            <Star
+              size={18}
+              className={isFavorite ? 'fav-star-pop' : ''}
+              fill={isFavorite ? 'currentColor' : 'none'}
+            />
           </button>
         </div>
 
         <button
           type="button"
           className="detail-dir-switch"
-          onClick={onSwapDirection}
+          onClick={() => {
+            triggerHaptic('selection', hapticEnabled);
+            onSwapDirection();
+          }}
         >
           <span>
             Direction : <strong>{dir.headsign}</strong>
           </span>
-          <ArrowLeftRight size={15} />
+          <ArrowLeftRight
+            size={15}
+            className={`swap-icon-flip ${directionIndex === 1 ? 'is-flipped' : ''}`}
+          />
         </button>
 
         {line.alert && (
@@ -150,7 +169,14 @@ export function LineDetailSheet({
           ))}
         </div>
 
-        <button type="button" className="go-pill-btn" onClick={onStartGo}>
+        <button
+          type="button"
+          className="go-pill-btn"
+          onClick={() => {
+            triggerHaptic('success', hapticEnabled);
+            onStartGo();
+          }}
+        >
           <Navigation size={16} fill="currentColor" />
           GO
         </button>
@@ -160,17 +186,27 @@ export function LineDetailSheet({
         <button
           type="button"
           className={`detail-tab ${tab === 'stops' ? 'is-active' : ''}`}
-          onClick={() => setTab('stops')}
+          onClick={() => {
+            triggerHaptic('selection', hapticEnabled);
+            setTab('stops');
+          }}
         >
           Arrêts ({dir.stops.length})
         </button>
         <button
           type="button"
           className={`detail-tab ${tab === 'schedule' ? 'is-active' : ''}`}
-          onClick={() => setTab('schedule')}
+          onClick={() => {
+            triggerHaptic('selection', hapticEnabled);
+            setTab('schedule');
+          }}
         >
           Horaires complets
         </button>
+        <div
+          className="detail-tab-indicator"
+          style={{ transform: `translateX(${tab === 'schedule' ? '100%' : '0%'})` }}
+        />
       </div>
 
       <div className="detail-body">

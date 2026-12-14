@@ -1,5 +1,11 @@
-import { Departure, LiveVehicle, TransitLine, TransportMode } from '../types/transit';
-import { interpolateAlongPolyline } from '../utils/geo';
+import {
+  Departure,
+  LineDirection,
+  LiveVehicle,
+  TransitLine,
+  TransportMode
+} from '../types/transit';
+import { haversineDistance, interpolateAlongPolyline } from '../utils/geo';
 
 function seededUnit(seedStr: string): number {
   let h = 2166136261;
@@ -19,8 +25,35 @@ function getMinutesBetweenStops(mode: TransportMode): number {
     case 'rail':
       return 2.5;
     default:
-      return 2.0;
+      return 1.8;
   }
+}
+
+function computeStopOffsetMin(
+  dir: LineDirection,
+  stopIndex: number,
+  mode: TransportMode
+): number {
+  if (stopIndex <= 0 || dir.stops.length < 2) return 0;
+  const clampedIdx = Math.min(stopIndex, dir.stops.length - 1);
+  let directMeters = 0;
+  for (let i = 0; i < clampedIdx; i++) {
+    directMeters += haversineDistance(dir.stops[i], dir.stops[i + 1]);
+  }
+  const roadMeters = directMeters * 1.22;
+  const avgSpacing = roadMeters / Math.max(1, clampedIdx);
+  const speedKmh =
+    mode === 'metro'
+      ? 30
+      : mode === 'tram'
+      ? 20
+      : mode === 'rail'
+      ? 60
+      : roadMeters > 6000 || avgSpacing > 1800
+      ? 46
+      : 18;
+  const distanceMin = (roadMeters / 1000 / speedKmh) * 60 + clampedIdx * 0.5;
+  return Math.max(distanceMin, clampedIdx * getMinutesBetweenStops(mode));
 }
 
 function getHeadwayForHour(
@@ -45,8 +78,7 @@ export function getUpcomingDepartures(
   count = 6
 ): Departure[] {
   const dir = line.directions[directionIndex];
-  const minPerStop = getMinutesBetweenStops(line.mode);
-  const stopOffsetMin = stopIndex * minPerStop;
+  const stopOffsetMin = computeStopOffsetMin(dir, stopIndex, line.mode);
 
   const baseMidnight = new Date(now);
   baseMidnight.setHours(0, 0, 0, 0);
@@ -109,8 +141,7 @@ export function getFullDaySchedule(
   dayType: 'today' | 'tomorrow' | 'saturday' | 'sunday'
 ): Array<{ hour: number; minutes: number[] }> {
   const dir = line.directions[directionIndex];
-  const minPerStop = getMinutesBetweenStops(line.mode);
-  const stopOffsetMin = Math.round(stopIndex * minPerStop);
+  const stopOffsetMin = Math.round(computeStopOffsetMin(dir, stopIndex, line.mode));
   const phaseShift = Math.floor(seededUnit(`${line.id}-${directionIndex}-phase`) * 7);
 
   const weekendMultiplier = dayType === 'saturday' ? 1.25 : dayType === 'sunday' ? 1.55 : 1;
