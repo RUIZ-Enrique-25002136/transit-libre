@@ -141,7 +141,9 @@ input {
     max-width: 430px;
     height: min(92dvh, 880px);
     border-radius: 36px;
-    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55), 0 0 0 8px rgba(255, 255, 255, 0.08);
+    box-shadow:
+      0 28px 80px rgba(0, 0, 0, 0.55),
+      0 0 0 8px rgba(255, 255, 255, 0.08);
   }
 }
 
@@ -292,7 +294,9 @@ input {
   font-weight: 700;
   box-shadow: var(--shadow-md);
   cursor: pointer;
-  transition: bottom 0.25s ease, transform 0.15s ease;
+  transition:
+    bottom 0.25s ease,
+    transform 0.15s ease;
 }
 
 /* Search Bar */
@@ -516,7 +520,9 @@ input {
   max-width: 100%;
   overflow: hidden;
   cursor: pointer;
-  transition: transform 0.15s ease, background-color 0.15s ease;
+  transition:
+    transform 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .line-card-dir-btn:active {
@@ -1236,7 +1242,10 @@ button:active {
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
-  transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+  transition:
+    background-color 0.18s ease,
+    color 0.18s ease,
+    box-shadow 0.18s ease;
 }
 
 .segmented-btn.is-active {
@@ -1324,7 +1333,9 @@ button:active {
   border-radius: 999px;
   background: #2563eb;
   border: 3px solid #ffffff;
-  box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.25), 0 2px 6px rgba(0, 0, 0, 0.35);
+  box-shadow:
+    0 0 0 6px rgba(37, 99, 235, 0.25),
+    0 2px 6px rgba(0, 0, 0, 0.35);
 }
 
 .map-target-pin {
@@ -1783,4 +1794,78 @@ button:active {
   box-shadow: var(--shadow-lg);
   animation: fadeSlideDown 0.2s ease;
   pointer-events: none;
+}
+
+/* History Filters, Inline Edit & Export/Import (#20) */
+.history-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.history-filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.history-search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 6px 10px;
+}
+
+.history-search-input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  outline: none;
+}
+
+.history-transfer-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.history-edit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--surface-muted);
+  border-radius: 12px;
+  padding: 10px;
+}
+
+.history-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.history-edit-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.history-exclude-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
 }

@@ -12,15 +12,10 @@ import {
   Navigation,
   X
 } from 'lucide-react';
+import { useModalDialog } from '../hooks/useModalNavigation';
 import { geocodeSearch } from '../services/osmService';
 import { planTripsAsync } from '../services/tripPlanner';
-import {
-  GeocodeResult,
-  LatLng,
-  TransitLine,
-  TripItinerary,
-  UserSettings
-} from '../types/transit';
+import { GeocodeResult, LatLng, TransitLine, TripItinerary, UserSettings } from '../types/transit';
 import { formatClockTime, formatDistance, getContrastTextColor } from '../utils/geo';
 import { triggerHaptic } from '../utils/haptics';
 import { ModeIcon } from './ModeIcon';
@@ -47,14 +42,13 @@ export function TripPlannerModal({
   const [originText, setOriginText] = useState('Ma position actuelle');
   const [originCoords, setOriginCoords] = useState<LatLng>(currentCenter);
   const [destText, setDestText] = useState(initialDestination?.name ?? '');
-  const [destCoords, setDestCoords] = useState<LatLng | null>(
-    initialDestination?.coords ?? null
-  );
+  const [destCoords, setDestCoords] = useState<LatLng | null>(initialDestination?.coords ?? null);
   const [activeField, setActiveField] = useState<'origin' | 'dest'>('dest');
   const [suggestions, setSuggestions] = useState<GeocodeResult[]>([]);
   const [itineraries, setItineraries] = useState<TripItinerary[]>([]);
   const [isPlanning, setIsPlanning] = useState(false);
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
+  const dialogRef = useModalDialog<HTMLDivElement>(onClose);
   const onPreviewTripRef = useRef(onPreviewTrip);
   useEffect(() => {
     onPreviewTripRef.current = onPreviewTrip;
@@ -70,34 +64,34 @@ export function TripPlannerModal({
     );
   })();
 
-  // Autocomplete search
+  // Autocomplete search (#18 AbortSignal)
   useEffect(() => {
     if (!shouldShowSuggestions) return;
     const q = activeField === 'origin' ? originText : destText;
 
-    let cancelled = false;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      geocodeSearch(q, currentCenter, lines).then((res) => {
-        if (!cancelled) setSuggestions(res);
+      geocodeSearch(q, currentCenter, lines, controller.signal).then((res) => {
+        if (!controller.signal.aborted) setSuggestions(res);
       });
     }, 220);
 
     return () => {
-      cancelled = true;
+      controller.abort();
       clearTimeout(timer);
     };
   }, [shouldShowSuggestions, originText, destText, activeField, currentCenter, lines]);
 
-  // Compute itineraries whenever origin & destination are set
+  // Compute itineraries whenever origin & destination are set (#18 AbortSignal)
   useEffect(() => {
     if (!destCoords) {
       onPreviewTripRef.current(null);
       return;
     }
 
-    let cancelled = false;
+    const controller = new AbortController();
     queueMicrotask(() => {
-      if (!cancelled) setIsPlanning(true);
+      if (!controller.signal.aborted) setIsPlanning(true);
     });
     planTripsAsync(
       originCoords,
@@ -106,10 +100,11 @@ export function TripPlannerModal({
       destText || 'Destination',
       lines,
       settings,
-      new Date()
+      new Date(),
+      controller.signal
     )
       .then((results) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setItineraries(results);
         if (results.length > 0) {
           setSelectedTripId(results[0].id);
@@ -119,11 +114,11 @@ export function TripPlannerModal({
         }
       })
       .finally(() => {
-        if (!cancelled) setIsPlanning(false);
+        if (!controller.signal.aborted) setIsPlanning(false);
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [originCoords, destCoords, originText, destText, lines, settings]);
 
@@ -170,8 +165,10 @@ export function TripPlannerModal({
   if (destCoords) {
     return (
       <section
+        ref={dialogRef}
         className="trip-planner-results-sheet"
         role="dialog"
+        aria-modal="true"
         aria-label="Alternatives d'itinéraire"
       >
         <div className="trip-results-header">
@@ -240,12 +237,7 @@ export function TripPlannerModal({
             <ArrowUpDown size={15} />
           </button>
 
-          <button
-            type="button"
-            className="modal-close-btn"
-            onClick={onClose}
-            aria-label="Fermer"
-          >
+          <button type="button" className="modal-close-btn" onClick={onClose} aria-label="Fermer">
             <X size={17} />
           </button>
         </div>
@@ -388,8 +380,18 @@ export function TripPlannerModal({
                           <div key={i} className="trip-step-row">
                             <div style={{ flex: 1 }}>
                               {leg.type === 'walk' ? (
-                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                                  <Footprints size={14} style={{ color: 'var(--text-secondary)', flexShrink: 0 }} />
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 5,
+                                    flexWrap: 'wrap'
+                                  }}
+                                >
+                                  <Footprints
+                                    size={14}
+                                    style={{ color: 'var(--text-secondary)', flexShrink: 0 }}
+                                  />
                                   <span>
                                     Marchez jusqu’à <strong>{leg.toName}</strong>{' '}
                                     <span style={{ color: 'var(--text-secondary)' }}>
@@ -398,7 +400,14 @@ export function TripPlannerModal({
                                   </span>
                                 </span>
                               ) : leg.type === 'bike' ? (
-                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 5,
+                                    flexWrap: 'wrap'
+                                  }}
+                                >
                                   <Bike size={14} style={{ color: '#0ea5e9', flexShrink: 0 }} />
                                   <span>
                                     Roulez à vélo jusqu’à <strong>{leg.toName}</strong>{' '}
@@ -421,8 +430,7 @@ export function TripPlannerModal({
                                   >
                                     {leg.line?.shortName}
                                   </span>
-                                  de <strong>{leg.fromName}</strong> à{' '}
-                                  <strong>{leg.toName}</strong>
+                                  de <strong>{leg.fromName}</strong> à <strong>{leg.toName}</strong>
                                   <div
                                     style={{
                                       fontSize: 11.5,
@@ -430,8 +438,12 @@ export function TripPlannerModal({
                                       marginTop: 2
                                     }}
                                   >
-                                    Départ {leg.departureTime ? formatClockTime(leg.departureTime) : '--:--'} •{' '}
-                                    {leg.stopsCount ?? 1} arrêt{(leg.stopsCount ?? 1) > 1 ? 's' : ''} • Descente{' '}
+                                    Départ{' '}
+                                    {leg.departureTime
+                                      ? formatClockTime(leg.departureTime)
+                                      : '--:--'}{' '}
+                                    • {leg.stopsCount ?? 1} arrêt
+                                    {(leg.stopsCount ?? 1) > 1 ? 's' : ''} • Descente{' '}
                                     {leg.arrivalTime ? formatClockTime(leg.arrivalTime) : '--:--'}
                                   </div>
                                 </>
@@ -503,15 +515,16 @@ export function TripPlannerModal({
 
   // Full-screen search picker when no destination is chosen yet
   return (
-    <div className="modal-sheet" role="dialog" aria-label="Planifier un trajet">
+    <div
+      ref={dialogRef}
+      className="modal-sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Planifier un trajet"
+    >
       <header className="modal-header">
         <h2 className="modal-title">Itinéraire</h2>
-        <button
-          type="button"
-          className="modal-close-btn"
-          onClick={onClose}
-          aria-label="Fermer"
-        >
+        <button type="button" className="modal-close-btn" onClick={onClose} aria-label="Fermer">
           <X size={18} />
         </button>
       </header>
@@ -527,7 +540,16 @@ export function TripPlannerModal({
                 setActiveField('origin');
                 if (originText === 'Ma position actuelle') setOriginText('');
               }}
-              onChange={(e) => setOriginText(e.target.value)}
+              onBlur={() => {
+                if (originText.trim() === '') {
+                  setOriginText('Ma position actuelle');
+                  setOriginCoords(currentCenter);
+                }
+              }}
+              onChange={(e) => {
+                setOriginText(e.target.value);
+                setOriginCoords(currentCenter);
+              }}
               placeholder="Point de départ"
             />
             <input

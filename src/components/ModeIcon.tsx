@@ -1,13 +1,7 @@
 import { Bus, TrainFront, TramFront } from 'lucide-react';
 import { TransportMode } from '../types/transit';
 
-export function ModeIcon({
-  mode,
-  size = 16
-}: {
-  mode: TransportMode;
-  size?: number;
-}) {
+export function ModeIcon({ mode, size = 16 }: { mode: TransportMode; size?: number }) {
   switch (mode) {
     case 'metro':
     case 'rail':

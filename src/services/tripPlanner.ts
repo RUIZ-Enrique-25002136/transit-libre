@@ -1,14 +1,8 @@
-import {
-  LatLng,
-  LineDirection,
-  TransitLine,
-  TripItinerary,
-  TripLeg,
-  UserSettings
-} from '../types/transit';
-import { computePolylineDistanceMeters, haversineDistance } from '../utils/geo';
+import { LatLng, TransitLine, TripItinerary, TripLeg, UserSettings } from '../types/transit';
+import { haversineDistance } from '../utils/geo';
+import { estimateSegmentRideMin, sliceDirectionPolyline } from '../utils/rideTime';
 import { fetchFullOsmRelation, fetchOsmTransitLines, fetchOsrmRoute } from './osmService';
-import { getUpcomingDepartures } from './scheduleEngine';
+import { getScheduleProvider } from './scheduleProvider';
 
 interface StopCandidate {
   line: TransitLine;
@@ -54,64 +48,7 @@ function findNearbyStopCandidates(
   return candidates.sort((a, b) => a.walkMeters - b.walkMeters);
 }
 
-export function estimateRideMin(
-  line: TransitLine,
-  stopsCount: number,
-  directSegmentMeters: number,
-  polyline: LatLng[]
-): number {
-  const polyMeters = computePolylineDistanceMeters(polyline);
-  const routeMeters = Math.max(directSegmentMeters * 1.22, polyMeters);
-  const safeStops = Math.max(1, stopsCount);
-  const avgStopSpacing = routeMeters / safeStops;
-
-  let speedKmh = 17;
-  if (line.mode === 'metro') speedKmh = 30;
-  else if (line.mode === 'tram') speedKmh = 20;
-  else if (line.mode === 'rail') speedKmh = 60;
-  else if (routeMeters > 6000 || avgStopSpacing > 1800) {
-    speedKmh = routeMeters > 12000 ? 46 : 38;
-  }
-
-  const dwellMin = safeStops * 0.55;
-  const distanceBasedMin = Math.round((routeMeters / 1000 / speedKmh) * 60 + dwellMin + 1);
-  const stopsBasedMin = Math.round(
-    safeStops * (line.mode === 'metro' ? 1.5 : line.mode === 'tram' ? 1.8 : 1.7)
-  );
-  return Math.max(2, distanceBasedMin, stopsBasedMin);
-}
-
-function sliceDirectionPolyline(dir: LineDirection, fromIdx: number, toIdx: number): LatLng[] {
-  const stopsSlice = dir.stops.slice(fromIdx, toIdx + 1).map((s) => ({ lat: s.lat, lng: s.lng }));
-  if (dir.polyline.length < 4 || dir.stops.length < 2) {
-    return stopsSlice;
-  }
-
-  const startStop = dir.stops[fromIdx];
-  const endStop = dir.stops[toIdx];
-  let bestPolyStart = 0;
-  let bestPolyStartDist = Infinity;
-  let bestPolyEnd = dir.polyline.length - 1;
-  let bestPolyEndDist = Infinity;
-
-  for (let i = 0; i < dir.polyline.length; i++) {
-    const dStart = haversineDistance(dir.polyline[i], startStop);
-    if (dStart < bestPolyStartDist) {
-      bestPolyStartDist = dStart;
-      bestPolyStart = i;
-    }
-    const dEnd = haversineDistance(dir.polyline[i], endStop);
-    if (dEnd < bestPolyEndDist) {
-      bestPolyEndDist = dEnd;
-      bestPolyEnd = i;
-    }
-  }
-
-  if (bestPolyStart < bestPolyEnd) {
-    return dir.polyline.slice(bestPolyStart, bestPolyEnd + 1);
-  }
-  return stopsSlice;
-}
+export { estimateSegmentRideMin as estimateRideMin };
 
 export async function planTripsAsync(
   origin: LatLng,
@@ -120,18 +57,23 @@ export async function planTripsAsync(
   destName: string,
   baseLines: TransitLine[],
   settings: UserSettings,
-  targetTime: Date
+  targetTime: Date,
+  signal?: AbortSignal
 ): Promise<TripItinerary[]> {
+  if (signal?.aborted) return [];
   const walkSpeed = Math.max(50, settings.walkSpeedMpm);
   const directMeters = haversineDistance(origin, dest);
+  const scheduleProvider = getScheduleProvider();
 
-  // Always fetch live OSM 0.6 lines at origin & dest so cross-city trips find shared lines
+  // Always fetch live Overpass lines at origin & dest so cross-city trips find shared lines
   const [originOsm, destOsm, bikeOsrm, walkOsrm] = await Promise.all([
-    fetchOsmTransitLines(origin, 1000),
-    fetchOsmTransitLines(dest, 1000),
-    directMeters <= 20000 ? fetchOsrmRoute(origin, dest, 'bike') : Promise.resolve(null),
-    directMeters <= 10000 ? fetchOsrmRoute(origin, dest, 'foot') : Promise.resolve(null)
+    fetchOsmTransitLines(origin, 1000, signal),
+    fetchOsmTransitLines(dest, 1000, signal),
+    directMeters <= 20000 ? fetchOsrmRoute(origin, dest, 'bike', signal) : Promise.resolve(null),
+    directMeters <= 10000 ? fetchOsrmRoute(origin, dest, 'foot', signal) : Promise.resolve(null)
   ]);
+
+  if (signal?.aborted) return [];
 
   const mergedMap = new Map<string, TransitLine>();
   for (const l of baseLines) mergedMap.set(l.id, l);
@@ -148,9 +90,7 @@ export async function planTripsAsync(
     .slice(0, 4);
 
   const enrichTargets =
-    sharedIds.length > 0
-      ? sharedIds
-      : originOsm.lines.slice(0, 2).map((l) => l.id);
+    sharedIds.length > 0 ? sharedIds : originOsm.lines.slice(0, 2).map((l) => l.id);
 
   await Promise.all(
     enrichTargets.map(async (id) => {
@@ -158,10 +98,20 @@ export async function planTripsAsync(
       if (!line) return;
       const [d0, d1] = await Promise.all([
         line.directions[0].osmRelationId && !line.directions[0].isFullLoaded
-          ? fetchFullOsmRelation(line.directions[0].osmRelationId, line.mode, line.shortName)
+          ? fetchFullOsmRelation(
+              line.directions[0].osmRelationId,
+              line.mode,
+              line.shortName,
+              signal
+            )
           : Promise.resolve(null),
         line.directions[1].osmRelationId && !line.directions[1].isFullLoaded
-          ? fetchFullOsmRelation(line.directions[1].osmRelationId, line.mode, line.shortName)
+          ? fetchFullOsmRelation(
+              line.directions[1].osmRelationId,
+              line.mode,
+              line.shortName,
+              signal
+            )
           : Promise.resolve(null)
       ]);
       if (d0 || d1) {
@@ -197,7 +147,7 @@ export async function planTripsAsync(
 
     const walk1Min = Math.max(1, Math.round(start.walkMeters / walkSpeed));
     const arrivalAtStop = new Date(targetTime.getTime() + walk1Min * 60000);
-    const deps = getUpcomingDepartures(
+    const deps = scheduleProvider.getUpcomingDepartures(
       start.line,
       start.directionIndex,
       start.stopIndex,
@@ -209,7 +159,7 @@ export async function planTripsAsync(
     const chosenDep = deps[0];
     const segmentPolyline = sliceDirectionPolyline(dir, start.stopIndex, bestDestIdx);
     const directSegmentMeters = haversineDistance(start, dir.stops[bestDestIdx]);
-    const rideMin = estimateRideMin(
+    const rideMin = estimateSegmentRideMin(
       start.line,
       bestDestIdx - start.stopIndex,
       directSegmentMeters,
@@ -303,7 +253,7 @@ export async function planTripsAsync(
 
       const walk1Min = Math.max(1, Math.round(leg1Start.walkMeters / walkSpeed));
       const arrStop1 = new Date(targetTime.getTime() + walk1Min * 60000);
-      const deps1 = getUpcomingDepartures(
+      const deps1 = scheduleProvider.getUpcomingDepartures(
         leg1Start.line,
         leg1Start.directionIndex,
         leg1Start.stopIndex,
@@ -314,7 +264,7 @@ export async function planTripsAsync(
 
       const poly1 = sliceDirectionPolyline(dir1, leg1Start.stopIndex, bestTransfer.i1);
       const dist1 = haversineDistance(leg1Start, dir1.stops[bestTransfer.i1]);
-      const ride1Min = estimateRideMin(
+      const ride1Min = estimateSegmentRideMin(
         leg1Start.line,
         bestTransfer.i1 - leg1Start.stopIndex,
         dist1,
@@ -324,7 +274,7 @@ export async function planTripsAsync(
       const transferWalkMin = Math.max(2, Math.round(bestTransfer.transferDist / walkSpeed) + 1);
       const readyAtStop2 = new Date(arrTransfer.getTime() + transferWalkMin * 60000);
 
-      const deps2 = getUpcomingDepartures(
+      const deps2 = scheduleProvider.getUpcomingDepartures(
         leg2End.line,
         leg2End.directionIndex,
         bestTransfer.i2,
@@ -335,7 +285,7 @@ export async function planTripsAsync(
 
       const poly2 = sliceDirectionPolyline(dir2, bestTransfer.i2, leg2End.stopIndex);
       const dist2 = haversineDistance(dir2.stops[bestTransfer.i2], leg2End);
-      const ride2Min = estimateRideMin(
+      const ride2Min = estimateSegmentRideMin(
         leg2End.line,
         leg2End.stopIndex - bestTransfer.i2,
         dist2,
@@ -444,8 +394,8 @@ export async function planTripsAsync(
     .slice(0, 4);
 
   // 3. Fallback Bus corridor if no direct/transfer OSM lines connected origin & dest
-  if (uniqueTransit.length === 0 && directMeters > 700) {
-    const driveRoute = await fetchOsrmRoute(origin, dest, 'driving');
+  if (uniqueTransit.length === 0 && directMeters > 700 && !signal?.aborted) {
+    const driveRoute = await fetchOsrmRoute(origin, dest, 'driving', signal);
     const busDist = driveRoute?.distanceMeters ?? Math.round(directMeters * 1.25);
     const estStops = Math.max(2, Math.round(busDist / 900));
     const dwellMin = Math.round(estStops * 0.55);
