@@ -153,3 +153,102 @@ export function findNearestStop(
   }
   return { stop: stops[bestIdx], index: bestIdx, distanceMeters: bestDist };
 }
+
+export function angularDifferenceDeg(a: number, b: number): number {
+  const diff = Math.abs(a - b) % 360;
+  return diff > 180 ? 360 - diff : diff;
+}
+
+export function pointToSegmentDistanceMeters(
+  point: LatLng,
+  segStart: LatLng,
+  segEnd: LatLng
+): { distanceMeters: number; t: number; projected: LatLng } {
+  const latRad = (point.lat * Math.PI) / 180;
+  const metersPerDegLat = 111320;
+  const metersPerDegLng = Math.max(1, 111320 * Math.cos(latRad));
+
+  const ax = (segStart.lng - point.lng) * metersPerDegLng;
+  const ay = (segStart.lat - point.lat) * metersPerDegLat;
+  const bx = (segEnd.lng - point.lng) * metersPerDegLng;
+  const by = (segEnd.lat - point.lat) * metersPerDegLat;
+
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+
+  if (lenSq === 0) {
+    return {
+      distanceMeters: Math.hypot(ax, ay),
+      t: 0,
+      projected: { lat: segStart.lat, lng: segStart.lng }
+    };
+  }
+
+  const rawT = -(ax * dx + ay * dy) / lenSq;
+  const t = Math.max(0, Math.min(1, rawT));
+  const px = ax + t * dx;
+  const py = ay + t * dy;
+
+  return {
+    distanceMeters: Math.hypot(px, py),
+    t,
+    projected: {
+      lat: segStart.lat + t * (segEnd.lat - segStart.lat),
+      lng: segStart.lng + t * (segEnd.lng - segStart.lng)
+    }
+  };
+}
+
+export function projectPointOntoPolyline(
+  point: LatLng,
+  polyline: LatLng[]
+): {
+  distanceMeters: number;
+  distanceAlongMeters: number;
+  totalLengthMeters: number;
+  segmentHeading: number;
+} {
+  if (polyline.length === 0) {
+    return {
+      distanceMeters: Infinity,
+      distanceAlongMeters: 0,
+      totalLengthMeters: 0,
+      segmentHeading: 0
+    };
+  }
+  if (polyline.length === 1) {
+    return {
+      distanceMeters: haversineDistance(point, polyline[0]),
+      distanceAlongMeters: 0,
+      totalLengthMeters: 0,
+      segmentHeading: 0
+    };
+  }
+
+  const { segLengths, totalLength } = getPolylineMetrics(polyline);
+  let bestDist = Infinity;
+  let bestAlong = 0;
+  let bestHeading = 0;
+  let accumulated = 0;
+
+  for (let i = 0; i < polyline.length - 1; i++) {
+    const p1 = polyline[i];
+    const p2 = polyline[i + 1];
+    const segLen = segLengths[i];
+    const proj = pointToSegmentDistanceMeters(point, p1, p2);
+    if (proj.distanceMeters < bestDist) {
+      bestDist = proj.distanceMeters;
+      bestAlong = accumulated + proj.t * segLen;
+      bestHeading = segLen > 0 ? calculateBearing(p1, p2) : bestHeading;
+    }
+    accumulated += segLen;
+  }
+
+  return {
+    distanceMeters: bestDist,
+    distanceAlongMeters: bestAlong,
+    totalLengthMeters: totalLength,
+    segmentHeading: bestHeading
+  };
+}

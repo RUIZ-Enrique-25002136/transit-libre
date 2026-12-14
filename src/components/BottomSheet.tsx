@@ -1,8 +1,10 @@
 import { memo, useRef, useState } from 'react';
-import { RefreshCw, Star } from 'lucide-react';
-import { Departure, SavedPlace, TransitLine } from '../types/transit';
+import { Compass, RefreshCw, Star } from 'lucide-react';
+import { Departure, PredictedHabitTrip, SavedPlace, TransitLine } from '../types/transit';
+import { getContrastTextColor } from '../utils/geo';
 import { triggerHaptic } from '../utils/haptics';
 import { LineCard } from './LineCard';
+import { ModeIcon } from './ModeIcon';
 import { SearchBar } from './SearchBar';
 
 export type SheetSnap = 'collapsed' | 'half' | 'expanded';
@@ -32,6 +34,8 @@ interface BottomSheetProps {
   hapticEnabled: boolean;
   home: SavedPlace | null;
   work: SavedPlace | null;
+  predictedTrips: PredictedHabitTrip[];
+  onSelectPredictedTrip: (trip: PredictedHabitTrip) => void;
   onOpenPlanner: () => void;
   onQuickPlace: (kind: 'home' | 'work') => void;
   onSelectLine: (line: TransitLine) => void;
@@ -61,6 +65,8 @@ export const BottomSheet = memo(function BottomSheet({
   hapticEnabled,
   home,
   work,
+  predictedTrips,
+  onSelectPredictedTrip,
   onOpenPlanner,
   onQuickPlace,
   onSelectLine,
@@ -232,6 +238,60 @@ export const BottomSheet = memo(function BottomSheet({
       </div>
 
       <div className="sheet-scroll">
+        {filter === 'all' && predictedTrips.length > 0 && (
+          <div className="predicted-trips-section">
+            <div className="predicted-trips-title">
+              <Compass size={12} style={{ color: 'var(--accent)' }} />
+              <span>Prévu depuis votre position</span>
+            </div>
+            <div className="predicted-trips-list">
+              {predictedTrips.map((trip) => (
+                <button
+                  key={trip.id}
+                  type="button"
+                  className="predicted-trip-card"
+                  onClick={() => {
+                    triggerHaptic('selection', hapticEnabled);
+                    onSelectPredictedTrip(trip);
+                  }}
+                >
+                  <span
+                    className="transit-badge"
+                    style={{
+                      backgroundColor: trip.lineColor,
+                      color: getContrastTextColor(trip.lineColor)
+                    }}
+                  >
+                    <ModeIcon mode={trip.mode} size={13} />
+                    {trip.lineShortName}
+                  </span>
+                  <div className="predicted-trip-body">
+                    <div className="predicted-trip-reason">{trip.reasonLabel}</div>
+                    <div className="predicted-trip-route">
+                      {trip.fromStopName} → {trip.toStopName}
+                    </div>
+                  </div>
+                  <div className="predicted-trip-eta">
+                    {trip.nextDepartureMin !== undefined ? (
+                      <>
+                        <strong>
+                          {trip.nextDepartureMin === 0 ? 'Imminent' : `${trip.nextDepartureMin} min`}
+                        </strong>
+                        <span>prochain</span>
+                      </>
+                    ) : (
+                      <>
+                        <strong>~{trip.typicalDurationMin} min</strong>
+                        <span>habituel</span>
+                      </>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {items.length === 0 ? (
           <div style={{ padding: '28px 20px', textAlign: 'center', color: 'var(--text-secondary)' }}>
             <div style={{ fontWeight: 700, marginBottom: 6 }}>Aucune ligne dans ce filtre</div>

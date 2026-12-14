@@ -138,6 +138,82 @@ export interface UserSettings {
   home: SavedPlace | null;
   work: SavedPlace | null;
   favoriteLineIds: string[];
+  autoDetectTrips: boolean;
+}
+
+export interface GpsSample {
+  lat: number;
+  lng: number;
+  timestamp: number;
+  accuracy?: number;
+  speedMps?: number | null;
+  heading?: number | null;
+}
+
+export type TripDetectionSource = 'auto-gps' | 'go';
+
+export interface TripHistoryEntry {
+  id: string;
+  source: TripDetectionSource;
+  startedAt: string;
+  endedAt: string;
+  durationMin: number;
+  distanceMeters: number;
+  lineId: string;
+  lineShortName: string;
+  lineLongName: string;
+  lineColor: string;
+  mode: TransportMode;
+  directionIndex: 0 | 1;
+  directionHeadsign: string;
+  fromStopName: string;
+  toStopName: string;
+  fromCoords: LatLng;
+  toCoords: LatLng;
+  stopsCount: number;
+  confidence: number;
+  co2SavedGrams: number;
+  gpsTrack: LatLng[];
+}
+
+export interface DetectedActiveTrip {
+  line: TransitLine;
+  directionIndex: 0 | 1;
+  confidence: number;
+  boardingStop: Stop;
+  currentStop: Stop;
+  nextStop: Stop | null;
+  predictedAlightingStop: Stop | null;
+  startedAt: number;
+  distanceMeters: number;
+  speedKmh: number;
+  samplesCount: number;
+  gpsTrack: LatLng[];
+  alternatives: Array<{
+    line: TransitLine;
+    directionIndex: 0 | 1;
+    confidence: number;
+  }>;
+}
+
+export interface PredictedHabitTrip {
+  id: string;
+  lineId: string;
+  lineShortName: string;
+  lineColor: string;
+  mode: TransportMode;
+  directionIndex: 0 | 1;
+  directionHeadsign: string;
+  fromStopName: string;
+  toStopName: string;
+  fromCoords: LatLng;
+  toCoords: LatLng;
+  occurrences: number;
+  confidence: number;
+  typicalDurationMin: number;
+  reasonLabel: string;
+  matchedLine?: TransitLine;
+  nextDepartureMin?: number;
 }
 
 export interface GeocodeResult {
